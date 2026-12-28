@@ -213,39 +213,53 @@ function cote(x1, x2, texte, taille, couleur, decal) {
     + `<text x="${r((x1 + x2) / 2)}" y="${r(decal - taille * 0.6)}" fill="${couleur}" font-size="${r(taille)}" text-anchor="middle" ${FONT}>${texte}</text>`;
 }
 
-/** Croquis de profil d'un seuil de porte, avec la flèche rouge de la hauteur à mesurer. */
-export function seuilSVG(present, hauteur) {
+/**
+ * Seuil de porte en 3D (perspective oblique), vu de l'extérieur, face à la porte.
+ * La flèche rouge va du sol (route / trottoir) au bas de la porte.
+ */
+export function seuilSVG(hauteur) {
   const c = SOMBRE;
-  const rouge = '#ff4d4d';
-  const sol = 150;
-  const plein = present === false;
-  const cm = present === true && hauteur > 0 ? hauteur : 12;
-  const h = plein ? 0 : Math.max(10, Math.min(70, cm * 2.2)); // pixels
-  const yS = sol - h;
-  const xm = 112; // position de la flèche
-  let s = '';
-  // Mur du bâtiment (hachures) et porte.
-  s += `<defs><pattern id="hach" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="8" stroke="${c.doux}" stroke-width="1" opacity=".5"/></pattern></defs>`;
-  s += `<rect x="215" y="20" width="75" height="${yS - 20}" fill="url(#hach)" stroke="${c.mur}" stroke-width="2"/>`;
-  s += `<rect x="204" y="30" width="9" height="${yS - 30}" fill="${c.porte}" opacity=".9"/>`;
-  // Route / trottoir et seuil.
-  s += `<line x1="10" y1="${sol}" x2="290" y2="${sol}" stroke="${c.mur}" stroke-width="3" stroke-linecap="round"/>`;
-  if (!plein) s += `<rect x="140" y="${yS}" width="75" height="${h}" fill="rgba(76,194,255,.18)" stroke="${c.mur}" stroke-width="2"/>`;
-  else s += `<line x1="140" y1="${sol}" x2="215" y2="${sol}" stroke="${c.mur}" stroke-width="3"/>`;
-  s += `<text x="60" y="${sol + 18}" fill="${c.doux}" font-size="12" text-anchor="middle" ${FONT}>route</text>`;
-  s += `<text x="177" y="${sol + 18}" fill="${c.doux}" font-size="12" text-anchor="middle" ${FONT}>seuil</text>`;
-  s += `<text x="252" y="${sol + 18}" fill="${c.doux}" font-size="12" text-anchor="middle" ${FONT}>intérieur</text>`;
-  if (!plein) {
-    // Flèche rouge verticale : du niveau de la route au dessus du seuil.
-    s += `<line x1="${xm - 12}" y1="${sol}" x2="140" y2="${sol}" stroke="${rouge}" stroke-width="1.5" stroke-dasharray="4 3"/>`;
-    s += `<line x1="${xm - 12}" y1="${yS}" x2="140" y2="${yS}" stroke="${rouge}" stroke-width="1.5" stroke-dasharray="4 3"/>`;
-    s += `<line x1="${xm}" y1="${yS + 6}" x2="${xm}" y2="${sol - 6}" stroke="${rouge}" stroke-width="3"/>`;
-    s += `<polygon points="${xm},${yS} ${xm - 6},${yS + 11} ${xm + 6},${yS + 11}" fill="${rouge}"/>`;
-    s += `<polygon points="${xm},${sol} ${xm - 6},${sol - 11} ${xm + 6},${sol - 11}" fill="${rouge}"/>`;
-    const txt = present === true && hauteur > 0 ? `${fmt(hauteur)} cm` : 'h = ?';
-    s += `<text x="${xm - 10}" y="${(yS + sol) / 2 + 4}" fill="${rouge}" font-size="15" font-weight="700" text-anchor="end" ${FONT}>${txt}</text>`;
-  } else {
-    s += `<text x="150" y="${sol - 14}" fill="${c.ok}" font-size="13" text-anchor="middle" ${FONT}>de plain-pied</text>`;
+  const g = 168; // sol, au pied du mur
+  const dx = 30, dy = -17; // profondeur (vers l'arrière, en haut à droite)
+  const vx = -22, vy = 13; // vers l'observateur (en bas à gauche)
+  const connu = hauteur != null && hauteur >= 0;
+  const plein = connu && hauteur === 0;
+  const h = plein ? 0 : Math.max(10, Math.min(62, (connu ? hauteur : 12) * 2.2));
+  const yS = g - h; // dessus du seuil = bas de la porte
+  const pt = (x, y) => `${r(x)},${r(y)}`;
+  const poly = (pts, fill, stroke = c.mur, sw = 2) => `<polygon points="${pts.map((p) => pt(...p)).join(' ')}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}" stroke-linejoin="round"/>`;
+  const mur = { x1: 40, x2: 250, top: 18 };
+  let s = `<defs><pattern id="hachS" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="8" stroke="${c.doux}" stroke-width="1" opacity=".45"/></pattern></defs>`;
+  // Sol devant le mur (route / trottoir).
+  s += poly([[mur.x1 - 20, g], [mur.x2 + dx, g], [mur.x2 + dx + vx * 3, g + vy * 3], [mur.x1 - 20 + vx * 3, g + vy * 3]], 'url(#hachS)', c.doux, 1.5);
+  s += `<text x="62" y="${g + 40}" fill="${c.doux}" font-size="12" ${FONT}>route / trottoir</text>`;
+  // Mur : dessus, côté et façade.
+  s += poly([[mur.x1, mur.top], [mur.x2, mur.top], [mur.x2 + dx, mur.top + dy], [mur.x1 + dx, mur.top + dy]], 'rgba(76,194,255,.22)');
+  s += poly([[mur.x2, mur.top], [mur.x2 + dx, mur.top + dy], [mur.x2 + dx, g + dy], [mur.x2, g]], 'rgba(76,194,255,.14)');
+  s += poly([[mur.x1, mur.top], [mur.x2, mur.top], [mur.x2, g], [mur.x1, g]], 'rgba(76,194,255,.10)');
+  s += `<rect x="${mur.x1}" y="${mur.top}" width="${mur.x2 - mur.x1}" height="${g - mur.top}" fill="url(#hachS)"/>`;
+  // Porte : ouverture dans la façade, dont le bas est à la hauteur du seuil.
+  const px1 = 118, px2 = 188, py1 = 52;
+  s += poly([[px1, py1], [px2, py1], [px2, yS], [px1, yS]], c.porte, c.porte, 3);
+  s += poly([[px1 + 8, py1 + 8], [px2 - 8, py1 + 8], [px2 - 8, yS - 8], [px1 + 8, yS - 8]], '#0f1419', c.porte, 1.5);
+  s += `<circle cx="${px2 - 14}" cy="${(py1 + yS) / 2}" r="3.5" fill="${c.porte}"/>`;
+  // Seuil : bloc devant la porte, du sol à la hauteur mesurée.
+  if (h > 0) {
+    const sx1 = px1 - 8, sx2 = px2 + 8, p = 1; // saillie vers l'observateur
+    s += poly([[sx1, yS], [sx2, yS], [sx2 + vx * 0.9 * p, yS + vy * 0.9 * p], [sx1 + vx * 0.9 * p, yS + vy * 0.9 * p]], 'rgba(76,194,255,.45)');
+    s += poly([[sx1, yS], [sx1 + vx * 0.9, yS + vy * 0.9], [sx1 + vx * 0.9, g + vy * 0.9], [sx1, g]], 'rgba(76,194,255,.25)');
+    s += poly([[sx1, yS], [sx2, yS], [sx2, g], [sx1, g]], 'rgba(76,194,255,.30)');
+    s += `<text x="${(sx1 + sx2) / 2}" y="${(yS + g) / 2 + 4}" fill="${c.doux}" font-size="11" text-anchor="middle" ${FONT}>seuil</text>`;
   }
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 180" role="img" aria-label="Croquis d'un seuil de porte">${s}</svg>`;
+  // Flèche rouge : du sol au bas de la porte.
+  const xa = 96;
+  if (plein) {
+    s += texteRouge(150, g + 18, '0 cm : porte au niveau du sol', 'middle', 13);
+  } else {
+    s += `<line x1="${xa - 14}" y1="${g}" x2="${px1 - 8}" y2="${g}" stroke="${ROUGE}" stroke-width="1.5" stroke-dasharray="4 3"/>`;
+    s += `<line x1="${xa - 14}" y1="${yS}" x2="${px1 - 8}" y2="${yS}" stroke="${ROUGE}" stroke-width="1.5" stroke-dasharray="4 3"/>`;
+    s += fleche(xa, yS, xa, g, 3, 11);
+    s += texteRouge(xa - 10, (yS + g) / 2 + 5, connu ? `${fmt(hauteur)} cm` : '? cm', 'end', 16);
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 215" role="img" aria-label="Seuil de la porte, vue de l'extérieur">${s}</svg>`;
 }

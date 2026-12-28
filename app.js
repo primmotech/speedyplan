@@ -280,15 +280,13 @@ function etapeBoussole() {
 // ---------- Seuil ----------
 function etapeSeuil() {
   ecranMesure({
-    aide: 'Y a-t-il un seuil (une marche) entre la route et la porte, ou le bien est-il de plain-pied avec la route ? Si oui, mesurez sa hauteur : c\'est la flèche rouge.',
-    dessin: () => seuilSVG(etat.seuil.present, etat.seuil.hauteur),
-    corps: `
-      <div class="choix">
-        <button type="button" data-k="seuil.present" data-v="false">De plain-pied</button>
-        <button type="button" data-k="seuil.present" data-v="true">Il y a un seuil</button>
-      </div>
-      <div id="hauteurSeuil" style="margin-top:12px">${champ('Hauteur du seuil (cm)', 'seuil.hauteur', 'num')}</div>`,
-    apres: () => { $('#hauteurSeuil').hidden = etat.seuil.present !== true; },
+    aide: 'Vous êtes dehors, face à la porte. Mesurez la hauteur du seuil : du sol (route ou trottoir) jusqu\'au bas de la porte, c\'est la flèche rouge. Si la porte est au niveau du sol, mettez 0.',
+    dessin: () => seuilSVG(etat.seuil.hauteur),
+    corps: champ('Hauteur du seuil (cm)', 'seuil.hauteur', 'num'),
+    apres: () => {
+      const h = etat.seuil.hauteur;
+      etat.seuil.present = h == null ? null : h > 0;
+    },
   });
 }
 
