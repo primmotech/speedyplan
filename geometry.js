@@ -126,3 +126,43 @@ export function capDepuisOrientation(alpha, beta, gamma) {
   const Vy = -sZ * sY + cZ * sX * cY;
   return norm360(Math.atan2(Vx, Vy) / D2R);
 }
+
+/**
+ * Ajustement automatique d'un contour qui ne se ferme pas tout à fait.
+ * Règles : les angles proches de 90° ou 270° (à `tol` degrés près) sont remis exactement
+ * à 90°/270° ; c'est ensuite la LONGUEUR des murs qui est corrigée (les plus longs en
+ * premier, et seulement dans la direction où l'écart existe). Retourne null si impossible.
+ */
+export function ajuster(murs, tol = 5) {
+  const n = murs.length;
+  if (n < 3) return null;
+  const fixe = murs.map((m) => Math.abs(m.angle - 90) <= tol || Math.abs(m.angle - 270) <= tol);
+  const angles = murs.map((m, i) => (fixe[i] ? (Math.abs(m.angle - 90) <= tol ? 90 : 270) : m.angle));
+  const err = angles.reduce((s, a) => s + a, 0) - (n - 2) * 180;
+  if (Math.abs(err) > 1e-9) {
+    const libres = angles.map((_, i) => i).filter((i) => !fixe[i]);
+    if (!libres.length) return null; // trop d'angles droits ou pas assez : erreur de saisie, pas de mesure
+    for (const i of libres) angles[i] -= err / libres.length;
+  }
+  // Directions des murs avec les angles corrigés.
+  let cap = 0;
+  const u = angles.map((a) => {
+    const v = { x: Math.cos(cap * D2R), y: Math.sin(cap * D2R) };
+    cap += 180 - a;
+    return v;
+  });
+  let gx = 0, gy = 0;
+  murs.forEach((m, i) => { gx += m.longueur * u[i].x; gy += m.longueur * u[i].y; });
+  // Correction pondérée par la longueur : dl_i = L_i (u_i · λ) avec M λ = -g.
+  let mxx = 0, mxy = 0, myy = 0;
+  murs.forEach((m, i) => { mxx += m.longueur * u[i].x * u[i].x; mxy += m.longueur * u[i].x * u[i].y; myy += m.longueur * u[i].y * u[i].y; });
+  const det = mxx * myy - mxy * mxy;
+  if (Math.abs(det) < 1e-6 * (mxx + myy) ** 2) return null;
+  const lx = (-gx * myy + gy * mxy) / det, ly = (-gy * mxx + gx * mxy) / det;
+  const res = murs.map((m, i) => ({
+    longueur: m.longueur + m.longueur * (u[i].x * lx + u[i].y * ly),
+    angle: angles[i],
+  }));
+  if (res.some((m) => !(m.longueur > 0))) return null;
+  return res.map((m) => ({ longueur: arrondi(m.longueur), angle: arrondi(m.angle) }));
+}

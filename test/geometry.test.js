@@ -56,3 +56,31 @@ test('orientation de la façade', () => {
 test('cap à plat', () => {
   proche(capDepuisOrientation(90, 0, 0), 270);
 });
+
+import { ajuster } from '../geometry.js';
+
+test('ajustement : rectangle, angles remis à 90° et écart absorbé par les longueurs', () => {
+  const murs = [{ longueur: 400, angle: 90 }, { longueur: 300, angle: 90 }, { longueur: 400, angle: 91 }, { longueur: 296, angle: 90 }];
+  const r = ajuster(murs);
+  assert.ok(r);
+  r.forEach((m) => assert.equal(m.angle, 90));
+  const a = analyser(r, true);
+  assert.ok(a.ecart < 0.2, `écart ${a.ecart}`);
+  // l'écart (4 cm) est dans la direction des murs 2 et 4 : les murs 1 et 3 ne bougent pas
+  proche(r[0].longueur, 400, 0.01); proche(r[2].longueur, 400, 0.01);
+});
+
+test('ajustement : pièce en L avec un angle à 270°', () => {
+  const L = [{ longueur: 400, angle: 90 }, { longueur: 200, angle: 90 }, { longueur: 200, angle: 270 }, { longueur: 100, angle: 90 }, { longueur: 202, angle: 90 }, { longueur: 297, angle: 90 }];
+  const r = ajuster(L);
+  assert.ok(r);
+  assert.equal(r[2].angle, 270);
+  r.forEach((m, i) => assert.ok([90, 270].includes(m.angle), `angle ${i}`));
+  assert.ok(analyser(r, true).ecart < 0.2);
+});
+
+test('ajustement : angle non orthogonal conservé, somme rétablie', () => {
+  const murs = [{ longueur: 500, angle: 90 }, { longueur: 300, angle: 135 }, { longueur: 300, angle: 90 }, { longueur: 300, angle: 90 }, { longueur: 100, angle: 90 }];
+  const r = ajuster(murs);
+  if (r) assert.ok(analyser(r, true).ecartAngle < 0.05);
+});

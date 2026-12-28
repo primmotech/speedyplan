@@ -1,8 +1,8 @@
 import {
-  analyser, fermetureAuto, repartir, orientationFacade, nomCardinal, capDepuisOrientation, norm360,
+  analyser, fermetureAuto, repartir, ajuster, orientationFacade, nomCardinal, capDepuisOrientation, norm360,
 } from './geometry.js';
 import { planSVG, seuilSVG, legende, fmt } from './plan.js';
-import { porteFace, murEpaisseur, porteOuverture, boussole } from './dessins.js';
+import { porteFace, murEpaisseur, porteOuverture, boussole, ouvFace, ouvertureHaut, murVide, murOuvertures, pictogramme } from './dessins.js';
 
 const CLE = 'speedyplan.v2';
 
@@ -19,12 +19,19 @@ const neuf = () => ({
     },
   },
   piece: { murs: [], ferme: false, angleA: 90 },
+  ouvertures: [], // autres ouvertures que la porte d'entrée
+  nbOuv: {}, // nombre d'ouvertures déclarées par mur
 });
 
 function charger() {
   try {
     const s = JSON.parse(localStorage.getItem(CLE));
-    if (s && s.piece && s.entree) return fusion(neuf(), s);
+    if (s && s.piece && s.entree) {
+      const e = fusion(neuf(), s);
+      e.ouvertures = Array.isArray(s.ouvertures) ? s.ouvertures : [];
+      e.nbOuv = s.nbOuv && typeof s.nbOuv === 'object' ? s.nbOuv : {};
+      return e;
+    }
   } catch { /* données illisibles : on repart de zéro */ }
   return neuf();
 }
@@ -105,7 +112,7 @@ function ecranMesure({ aide, dessin, corps, apres }) {
 const porte = () => etat.entree.porte;
 
 // ---------- Parcours ----------
-const ETAPES = [
+const ETAPES_BASE = [
   { t: 'Adresse', f: etapeAdresse },
   { t: 'Orientation', f: etapeBoussole },
   { t: 'Seuil', f: etapeSeuil },
@@ -118,19 +125,35 @@ const ETAPES = [
   { t: 'Murs', f: etapeMurs },
 ];
 
+/** Liste des écrans : le parcours de base, puis les ouvertures de chaque mur une fois le contour fermé. */
+function parcours() {
+  const P = ETAPES_BASE.slice();
+  const n = etat.piece.murs.length;
+  if (!etat.piece.ferme || n < 3) return P;
+  for (let i = 0; i < n; i++) {
+    P.push({ t: `Mur ${i + 1} · ouvertures`, f: () => etapeNbOuv(i) });
+    if ((etat.nbOuv[i] || 0) > 0) {
+      const liste = etat.ouvertures.filter((o) => o.mur === i);
+      liste.forEach((o, j) => P.push(...etapesOuverture(o, i, j, liste.length)));
+    }
+  }
+  P.push({ t: 'Plan terminé', f: etapePlanFinal });
+  return P;
+}
+
 function barre() {
-  const i = etat.etape;
-  $('#progres').innerHTML = ETAPES.map((_, k) =>
-    `<button type="button" data-i="${k}" class="${k === i ? 'actif' : k < i ? 'fait' : ''}" aria-label="Étape ${k + 1}"></button>`).join('');
-  $('#progres').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => aller(+b.dataset.i)));
-  $('#titreEtape').innerHTML = `<b>${ETAPES[i].t}</b> <span>${i + 1} / ${ETAPES.length}</span>`;
+  const P = parcours();
+  const i = Math.min(etat.etape, P.length - 1);
+  $('#progres').innerHTML = `<i style="width:${Math.round(((i + 1) / P.length) * 100)}%"></i>`;
+  $('#titreEtape').innerHTML = `<b>${P[i].t}</b> <span>${i + 1} / ${P.length}</span>`;
   $('#prec').disabled = i === 0;
-  $('#suiv').disabled = i === ETAPES.length - 1;
+  $('#suiv').disabled = i === P.length - 1;
   document.documentElement.style.setProperty('--hh', `${$('header').offsetHeight}px`);
 }
 function aller(i) {
   arreterBoussole();
-  etat.etape = Math.max(0, Math.min(ETAPES.length - 1, i));
+  const P = parcours();
+  etat.etape = Math.max(0, Math.min(P.length - 1, i));
   sauver();
   rendre();
   window.scrollTo(0, 0);
@@ -140,7 +163,9 @@ $('#suiv').addEventListener('click', () => aller(etat.etape + 1));
 
 function rendre() {
   barre();
-  ETAPES[etat.etape].f();
+  const P = parcours();
+  etat.etape = Math.min(etat.etape, P.length - 1);
+  P[etat.etape].f();
   document.documentElement.style.setProperty('--hh', `${$('header').offsetHeight}px`);
 }
 
@@ -478,6 +503,7 @@ function majMurs() {
       : 'Impossible avec ces angles : mesurez un mur de plus.';
   }
   $('#ajout').hidden = ferme;
+  barre();
 
   // Statut de la pièce fermée.
   const st = $('#statut');
@@ -491,22 +517,205 @@ function majMurs() {
     else {
       html = `<p class="alerte">La pièce ne se ferme pas tout à fait : écart de <b>${fmt(a.ecart)} cm</b>` +
         (okAng ? '' : `, somme des angles décalée de <b>${fmt(a.ecartAngle)}°</b>`) + `.</p>
-        <div class="lignes"><button id="bRep" type="button">Répartir l'écart</button></div>`;
+        <p class="resume">L'ajustement garde les angles à 90° ou 270° et corrige d'abord la longueur des murs.</p>
+        <div class="lignes"><button id="bRep" type="button">Ajuster automatiquement</button></div>`;
     }
     html += `<p class="resume">Surface : <b>${fmt(a.aire / 10000)} m²</b> (${murs.length} murs)</p>`;
     const p = porte();
     if (p.largeur > 0 && p.distanceCoinGauche != null && p.distanceCoinGauche + p.largeur > murs[0].longueur) {
       html += `<p class="danger-t">La porte dépasse la longueur du mur 1.</p>`;
     }
-    html += `<div class="lignes"><button id="bRouvrir" type="button" class="sec">Ajouter ou corriger des murs</button></div>`;
+    html += `<div class="lignes"><button id="bSuite" type="button">Suite : les ouvertures des murs ›</button><button id="bRouvrir" type="button" class="sec">Ajouter ou corriger des murs</button></div>`;
     st.innerHTML = html;
     const rep = $('#bRep');
     if (rep) rep.addEventListener('click', () => {
-      etat.piece.murs = repartir(etat.piece.murs);
+      etat.piece.murs = ajuster(etat.piece.murs) || repartir(etat.piece.murs);
       sauver(); rendreLignes(); majMurs();
     });
     $('#bRouvrir').addEventListener('click', () => { etat.piece.ferme = false; sauver(); rendreLignes(); majMurs(); });
+    $('#bSuite').addEventListener('click', () => aller(etat.etape + 1));
   }
+}
+
+// ---------- Ouvertures des murs ----------
+const LIBELLE = { porte: 'Porte', fenetre: 'Fenêtre', ouverture: 'Ouverture libre' };
+const nouvelleOuv = (mur) => ({
+  mur, type: null, mode: null, epaisseur: null, largeur: null, hauteur: null, allege: null,
+  distanceCoinGauche: null, vitreHaut: false, vitreBas: false, ouverture: 'interieur', charniere: 'gauche', coulisse: 'gauche',
+});
+const chem = (o, k) => `ouvertures.${etat.ouvertures.indexOf(o)}.${k}`;
+
+/** Garde exactement n ouvertures sur le mur i (ajoute ou retire à la fin). */
+function ajusterOuvertures(i, n) {
+  const liste = etat.ouvertures.filter((o) => o.mur === i);
+  for (let k = liste.length; k < n; k++) etat.ouvertures.push(nouvelleOuv(i));
+  for (let k = liste.length; k > n; k--) {
+    const derniere = etat.ouvertures.filter((o) => o.mur === i).pop();
+    etat.ouvertures.splice(etat.ouvertures.indexOf(derniere), 1);
+  }
+}
+
+function etapeNbOuv(i) {
+  if (etat.nbOuv[i] == null) { etat.nbOuv[i] = 0; sauver(); }
+  const premier = i === 0;
+  ecranMesure({
+    aide: premier
+      ? 'Mur 1 : combien d\'ouvertures y a-t-il EN PLUS de la porte d\'entrée ? (autres portes, fenêtres, ouvertures sans porte ni fenêtre)'
+      : `Mur ${i + 1} : combien d'ouvertures y a-t-il sur ce mur ? (portes, fenêtres, ouvertures sans porte ni fenêtre)`,
+    dessin: () => murOuvertures(etat.nbOuv[i] || 0, premier),
+    corps: `<div class="stepper">
+      <button type="button" data-d="-1" aria-label="Moins">−</button>
+      <input data-k="nbOuv.${i}" data-num inputmode="numeric" type="text" autocomplete="off">
+      <button type="button" data-d="1" aria-label="Plus">+</button>
+    </div>`,
+    apres: () => {
+      const v = Math.max(0, Math.min(12, Math.round(etat.nbOuv[i] || 0)));
+      etat.nbOuv[i] = v;
+      ajusterOuvertures(i, v);
+      sauver();
+      barre();
+    },
+  });
+  const champN = $('[data-k="nbOuv.' + i + '"]');
+  app.querySelectorAll('[data-d]').forEach((b) => b.addEventListener('click', () => {
+    champN.value = String(Math.max(0, Math.min(12, (nombre(champN.value) || 0) + Number(b.dataset.d))));
+    champN.dispatchEvent(new Event('input'));
+  }));
+}
+
+function etapeTypeOuv(o) {
+  app.innerHTML = `
+    <div class="plan" id="dessin">${murVide()}</div>
+    <p class="aide">Quel type d'ouverture ?</p>
+    <div class="types">
+      ${['porte', 'fenetre', 'ouverture'].map((t) => `<button type="button" data-t="${t}" class="${o.type === t ? 'on' : ''}">${pictogramme(t)}<span>${t === 'ouverture' ? 'Ouverture sans porte ni fenêtre' : LIBELLE[t]}</span></button>`).join('')}
+    </div>`;
+  app.querySelectorAll('[data-t]').forEach((b) => b.addEventListener('click', () => {
+    const t = b.dataset.t;
+    if (o.type !== t) {
+      o.type = t;
+      o.mode = t === 'porte' ? 'battante' : t === 'fenetre' ? 'fixe' : null;
+    }
+    sauver();
+    aller(etat.etape + 1);
+  }));
+}
+
+function etapeEpaisseurOuv(o) {
+  if (o.epaisseur == null) {
+    const avant = etat.ouvertures.filter((x) => x.mur === o.mur && x !== o && x.epaisseur != null).pop();
+    const e = avant ? avant.epaisseur : (o.mur === 0 ? etat.entree.epaisseurMur : null);
+    if (e != null) { o.epaisseur = e; sauver(); }
+  }
+  ecranMesure({
+    aide: 'Mesurez l\'épaisseur du mur à cet endroit : c\'est la flèche rouge. (Reprise de la mesure précédente sur ce mur : corrigez-la si elle change.)',
+    dessin: () => murEpaisseur(o.epaisseur, o.type),
+    corps: champ('Épaisseur du mur (cm)', chem(o, 'epaisseur'), 'num'),
+  });
+}
+
+function etapeOuvMesure(o, mesure, label, k, aide) {
+  ecranMesure({
+    aide,
+    dessin: () => ouvFace(mesure, o),
+    corps: champ(label, chem(o, k), 'num'),
+  });
+}
+
+function etapeVitrageOuv(o) {
+  ecranMesure({
+    aide: 'La porte est-elle vitrée ? Touchez ce qui est vitré.',
+    dessin: () => ouvFace('vitrage', o),
+    corps: `<div class="coches">
+      <label class="coche"><input type="checkbox" data-k="${chem(o, 'vitreHaut')}"> Vitrée en haut</label>
+      <label class="coche"><input type="checkbox" data-k="${chem(o, 'vitreBas')}"> Vitrée en bas</label>
+    </div>`,
+  });
+}
+
+const bouton = (k, v, texte) => `<button type="button" data-k="${k}" data-v="${v}">${texte}</button>`;
+
+function etapeModeOuv(o) {
+  const porteT = o.type === 'porte';
+  const m = chem(o, 'mode'), ou = chem(o, 'ouverture'), ch = chem(o, 'charniere'), co = chem(o, 'coulisse');
+  const corps = porteT ? `
+      <label>Type de porte</label>
+      <div class="choix" style="margin-bottom:12px">${bouton(m, 'battante', 'Battante')}${bouton(m, 'coulissante', 'Coulissante')}</div>
+      <div id="gBat">
+        <label>Ouverture</label>
+        <div class="choix" style="margin-bottom:12px">${bouton(ou, 'interieur', 'Vers l\'intérieur')}${bouton(ou, 'exterieur', 'Vers l\'extérieur')}</div>
+        <label>Charnières (vues de l'intérieur, face au mur)</label>
+        <div class="choix">${bouton(ch, 'gauche', 'À gauche')}${bouton(ch, 'droite', 'À droite')}</div>
+      </div>
+      <div id="gCou">
+        <label>La porte coulisse</label>
+        <div class="choix">${bouton(co, 'gauche', 'Vers la gauche')}${bouton(co, 'droite', 'Vers la droite')}</div>
+      </div>` : `
+      <label>Type de fenêtre</label>
+      <div class="choix" style="margin-bottom:12px">${bouton(m, 'fixe', 'Fixe (ne s\'ouvre pas)')}${bouton(m, 'battant', 'Battant')}${bouton(m, 'oscillo', 'Oscillo-battant')}</div>
+      <div id="gBat">
+        <label>Charnières (vues de l'intérieur, face au mur)</label>
+        <div class="choix" style="margin-bottom:12px">${bouton(ch, 'gauche', 'À gauche')}${bouton(ch, 'droite', 'À droite')}</div>
+      </div>
+      <div id="gSens">
+        <label>Ouverture</label>
+        <div class="choix">${bouton(ou, 'interieur', 'Vers l\'intérieur')}${bouton(ou, 'exterieur', 'Vers l\'extérieur')}</div>
+      </div>`;
+  ecranMesure({
+    aide: porteT ? 'Comment s\'ouvre la porte ?' : 'Comment s\'ouvre la fenêtre ? Charnières vues de l\'intérieur, en regardant le mur.',
+    dessin: () => (porteT ? ouvertureHaut(o) : ouvFace('mode', o)),
+    corps,
+    apres: () => {
+      const g = (id) => $(id);
+      if (porteT) {
+        g('#gBat').hidden = o.mode === 'coulissante';
+        g('#gCou').hidden = o.mode !== 'coulissante';
+      } else {
+        g('#gBat').hidden = o.mode === 'fixe';
+        g('#gSens').hidden = o.mode !== 'battant';
+        if (o.mode === 'oscillo') o.ouverture = 'interieur';
+      }
+    },
+  });
+}
+
+/** Étapes d'une ouverture, dans l'ordre : type, épaisseur, largeur, hauteur, (allège), position, détails. */
+function etapesOuverture(o, i, j, total) {
+  const pre = `Mur ${i + 1} · ${o.type ? LIBELLE[o.type] : 'Ouverture'} ${j + 1}/${total}`;
+  const E = [{ t: `${pre} · type`, f: () => etapeTypeOuv(o) }];
+  if (!o.type) return E;
+  const nom = o.type === 'fenetre' ? 'la fenêtre' : o.type === 'porte' ? 'la porte' : 'l\'ouverture';
+  E.push({ t: `${pre} · épaisseur`, f: () => etapeEpaisseurOuv(o) });
+  E.push({ t: `${pre} · largeur`, f: () => etapeOuvMesure(o, 'largeur', 'Largeur (cm)', 'largeur', `Mesurez la largeur de ${nom}.`) });
+  E.push({ t: `${pre} · hauteur`, f: () => etapeOuvMesure(o, 'hauteur', 'Hauteur (cm)', 'hauteur', `Mesurez la hauteur de ${nom}.`) });
+  if (o.type === 'fenetre') {
+    E.push({ t: `${pre} · allège`, f: () => etapeOuvMesure(o, 'allege', 'Hauteur d\'allège (cm)', 'allege', 'Mesurez la hauteur d\'allège : du sol au bas de la fenêtre.') });
+  }
+  E.push({ t: `${pre} · position`, f: () => etapeOuvMesure(o, 'distance', 'Du coin gauche au bord gauche (cm)', 'distanceCoinGauche', `Face au mur ${i + 1}, à l'intérieur : le coin gauche est celui qui touche le mur précédent (le mur ${((i + etat.piece.murs.length - 1) % etat.piece.murs.length) + 1}).`) });
+  if (o.type === 'porte') E.push({ t: `${pre} · vitrage`, f: () => etapeVitrageOuv(o) });
+  if (o.type !== 'ouverture') E.push({ t: `${pre} · ouverture`, f: () => etapeModeOuv(o) });
+  return E;
+}
+
+// ---------- Plan final ----------
+function etapePlanFinal() {
+  app.innerHTML = `
+    <div class="plan" id="plan"></div>
+    <div class="carte" id="bilan"></div>
+    <div class="carte">
+      <h2>Plan</h2>
+      <div class="lignes">
+        <button id="bSvg" type="button">Télécharger SVG</button>
+        <button id="bPng" type="button" class="sec">Télécharger PNG</button>
+      </div>
+    </div>`;
+  $('#plan').innerHTML = planSVG(etat);
+  const nb = (t) => etat.ouvertures.filter((o) => o.type === t && o.mur < etat.piece.murs.length).length;
+  const a = analyser(etat.piece.murs, true);
+  $('#bilan').innerHTML = `<p class="resume">Surface : <b>${fmt(a.aire / 10000)} m²</b> · ${etat.piece.murs.length} murs<br>
+    Ouvertures (en plus de la porte d'entrée) : <b>${nb('porte')}</b> porte(s), <b>${nb('fenetre')}</b> fenêtre(s), <b>${nb('ouverture')}</b> ouverture(s) libre(s)</p>`;
+  $('#bSvg').addEventListener('click', () => telecharger('svg'));
+  $('#bPng').addEventListener('click', () => telecharger('png'));
 }
 
 // ---------- Export ----------

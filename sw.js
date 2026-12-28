@@ -1,5 +1,5 @@
 // Service worker : l'application fonctionne hors ligne (chantier sans réseau).
-const VERSION = 'speedyplan-v2';
+const VERSION = 'speedyplan-v3';
 const FICHIERS = ['./', 'index.html', 'style.css', 'app.js', 'geometry.js', 'plan.js', 'dessins.js', 'manifest.webmanifest', 'icon.svg'];
 
 self.addEventListener('install', (e) => {

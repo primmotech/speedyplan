@@ -8,8 +8,8 @@ import { analyser, sommets, nomCardinal, orientationFacade } from './geometry.js
 import { fleche, texteRouge, ROUGE } from './dessins.js';
 
 const D2R = Math.PI / 180;
-const SOMBRE = { fond: 'none', mur: '#4cc2ff', remplissage: 'rgba(76,194,255,.10)', texte: '#e6edf3', doux: '#8b9bab', porte: '#f0b429', erreur: '#ff6b6b', ok: '#3fb97f' };
-const CLAIR = { fond: '#ffffff', mur: '#111111', remplissage: 'rgba(0,0,0,.05)', texte: '#111111', doux: '#555555', porte: '#b36b00', erreur: '#c62828', ok: '#2e7d32' };
+const SOMBRE = { fond: 'none', mur: '#4cc2ff', remplissage: 'rgba(76,194,255,.10)', texte: '#e6edf3', doux: '#8b9bab', porte: '#f0b429', fenetre: '#7fd6ff', erreur: '#ff6b6b', ok: '#3fb97f' };
+const CLAIR = { fond: '#ffffff', mur: '#111111', remplissage: 'rgba(0,0,0,.05)', texte: '#111111', doux: '#555555', porte: '#b36b00', fenetre: '#0277bd', erreur: '#c62828', ok: '#2e7d32' };
 
 export const fmt = (n) => Number((+n).toFixed(1)).toLocaleString('fr-FR');
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -34,6 +34,9 @@ export function legende(etat) {
     const vit = [p.vitreHaut && 'vitrée en haut', p.vitreBas && 'vitrée en bas'].filter(Boolean).join(' et ');
     lignes.push(`Porte ${fmt(p.largeur)} × ${p.hauteur ? fmt(p.hauteur) : '?'} cm${vit ? ', ' + vit : ''}`);
   }
+  const nb = (t) => (etat.ouvertures || []).filter((o) => o.type === t).length;
+  const plus = [nb('porte') && `${nb('porte')} autre(s) porte(s)`, nb('fenetre') && `${nb('fenetre')} fenêtre(s)`, nb('ouverture') && `${nb('ouverture')} ouverture(s) libre(s)`].filter(Boolean);
+  if (plus.length) lignes.push('Autres ouvertures : ' + plus.join(', '));
   return lignes;
 }
 
@@ -53,6 +56,7 @@ export function planSVG(etat, opt = {}) {
   const fant = !ferme && opt.fermeture ? opt.fermeture : null;
   const me = !ferme && !fant && opt.mesure ? opt.mesure : null;
   const n = murs.length;
+  const ouvs = listeOuvertures(etat, n);
 
   if (!n && !me && !avecPorte) {
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 120"><text x="150" y="64" fill="${c.doux}" font-size="13" text-anchor="middle" ${FONT}>Le dessin se construit au fil des mesures</text></svg>`;
@@ -82,10 +86,23 @@ export function planSVG(etat, opt = {}) {
   let fantPts = null;
   if (fant) fantPts = sommets([...murs, ...fant]).pts.slice(n);
 
+  // Extrémités d'un mur (le mur d'entrée est supposé tant qu'il n'est pas mesuré).
+  const bouts = (mur) => {
+    if (mur < n) return [pts[mur], pts[mur + 1]];
+    if (mur === 0 && avecPorte) return [{ x: 0, y: 0 }, { x: d + w + Math.max(d, 40), y: 0 }];
+    return null;
+  };
+
   // Emprise du dessin.
   const tous = [...pts, ...(rouge ? [rouge.q, ...(rouge.suite ? [rouge.suite] : [])] : []), ...(fantPts || [])];
   const xs = tous.map((p) => p.x), ys = tous.map((p) => p.y);
-  if (avecPorte) { xs.push(d, d + w); ys.push(-w, w); }
+  for (const { o, mur } of ouvs) {
+    const e = bouts(mur);
+    if (!e) continue;
+    const T = repereMur(e[0], e[1]);
+    const ra = Math.max(o.largeur, 20);
+    for (const [x, y] of [[o.distanceCoinGauche, -ra], [o.distanceCoinGauche + o.largeur, ra], [o.distanceCoinGauche, ra], [o.distanceCoinGauche + o.largeur, -ra]]) { const t = T(x, y); xs.push(t.x); ys.push(t.y); }
+  }
   let minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
   const taille = Math.max(maxX - minX, maxY - minY, 100);
   const police = taille / 28;
@@ -138,19 +155,10 @@ export function planSVG(etat, opt = {}) {
     fant.forEach((m, i) => { svg += etiquette(fantPts[i], fantPts[i + 1], fmt(m.longueur), police, c.ok, 600, true); });
   }
 
-  // Porte sur le mur d'entrée (en haut, de gauche à droite ; la pièce est en dessous).
-  if (avecPorte) {
-    const xg = d, xd = d + w;
-    svg += `<line x1="${r(xg)}" y1="0" x2="${r(xd)}" y2="0" stroke="${c.porte}" stroke-width="${r(trait * 3)}" stroke-linecap="butt"/>`;
-    const interieur = porte.ouverture !== 'exterieur';
-    const gauche = porte.charniere !== 'droite';
-    const sens = interieur ? 1 : -1; // y SVG : positif = vers la pièce (vers le bas)
-    const charn = gauche ? xg : xd;
-    const libre = gauche ? xd : xg;
-    const sweep = (gauche ? 1 : 0) ^ (interieur ? 0 : 1);
-    svg += `<path d="M${r(libre)},0 A${r(w)},${r(w)} 0 0 ${sweep} ${r(charn)},${r(sens * w)} L${r(charn)},0" fill="none" stroke="${c.porte}" stroke-width="${r(trait * 0.8)}" stroke-dasharray="${r(trait * 2)} ${r(trait * 1.5)}"/>`;
-    svg += `<line x1="${r(charn)}" y1="0" x2="${r(charn)}" y2="${r(sens * w)}" stroke="${c.porte}" stroke-width="${r(trait * 1.2)}"/>`;
-    if (d > 0) svg += cote(0, xg, fmt(d), police * 0.85, c.porte, -police * 2.5);
+  // Ouvertures : porte d'entrée, autres portes, fenêtres, ouvertures libres.
+  for (const { o, mur } of ouvs) {
+    const e = bouts(mur);
+    if (e) svg += ouvertureSVG(o, e[0], e[1], c, trait, police);
   }
 
   // Cotes extérieures des murs et angles intérieurs.
@@ -262,4 +270,65 @@ export function seuilSVG(hauteur) {
     s += texteRouge(xa - 10, (yS + g) / 2 + 5, connu ? `${fmt(hauteur)} cm` : '? cm', 'end', 16);
   }
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 215" role="img" aria-label="Seuil de la porte, vue de l'extérieur">${s}</svg>`;
+}
+
+/** Ouvertures à dessiner : la porte d'entrée (mur 1) puis celles des autres relevés. */
+function listeOuvertures(etat, n) {
+  const res = [];
+  const p = etat.entree.porte;
+  if (p.largeur > 0 && p.distanceCoinGauche != null && p.distanceCoinGauche >= 0) res.push({ o: { type: 'porte', mode: 'battante', ...p }, mur: 0 });
+  for (const o of etat.ouvertures || []) {
+    if (o.type && o.mur < Math.max(n, 1) && o.largeur > 0 && o.distanceCoinGauche != null && o.distanceCoinGauche >= 0) res.push({ o, mur: o.mur });
+  }
+  return res;
+}
+
+/** Repère local d'un mur : x le long du mur (depuis son coin gauche), y vers l'intérieur de la pièce. */
+function repereMur(p, q) {
+  const L = Math.hypot(q.x - p.x, q.y - p.y) || 1;
+  const u = { x: (q.x - p.x) / L, y: (q.y - p.y) / L };
+  const nn = { x: -u.y, y: u.x };
+  return (x, y) => ({ x: p.x + u.x * x + nn.x * y, y: p.y + u.y * x + nn.y * y });
+}
+
+/** Dessin d'une ouverture (porte, fenêtre, ouverture libre) sur le mur p→q. */
+function ouvertureSVG(o, p, q, c, trait, police) {
+  const T = repereMur(p, q);
+  const P = (x, y) => { const t = T(x, y); return `${r(t.x)},${r(t.y)}`; };
+  const type = o.type || 'porte';
+  const col = type === 'porte' ? c.porte : type === 'fenetre' ? c.fenetre : c.doux;
+  const xg = o.distanceCoinGauche, w = o.largeur, xd = xg + w;
+  const mode = o.mode || (type === 'fenetre' ? 'fixe' : 'battante');
+  const line = (x1, y1, x2, y2, sw, extra = '') => `<line x1="${T(x1, y1).x.toFixed(2)}" y1="${T(x1, y1).y.toFixed(2)}" x2="${T(x2, y2).x.toFixed(2)}" y2="${T(x2, y2).y.toFixed(2)}" stroke="${col}" stroke-width="${r(sw)}" ${extra}/>`;
+  let s = '';
+  if (type === 'ouverture') s += line(xg, 0, xd, 0, trait * 3, `stroke-dasharray="${r(trait * 2)} ${r(trait * 2)}"`);
+  else s += line(xg, 0, xd, 0, trait * 3);
+  if (type === 'fenetre') s += line(xg, trait * 2.2, xd, trait * 2.2, trait * 0.9);
+  const interieur = o.ouverture !== 'exterieur';
+  const gauche = o.charniere !== 'droite';
+  if (mode === 'coulissante') {
+    const g = o.coulisse !== 'droite';
+    const a = g ? xg - w * 0.5 : xd - w * 0.5;
+    const yo = trait * 4.5;
+    s += line(a, yo, a + w, yo, trait * 2);
+    const tip = g ? xg - w * 0.55 : xd + w * 0.55, from = g ? xg - w * 0.15 : xd + w * 0.15;
+    const ya = yo + trait * 5;
+    s += line(from, ya, tip, ya, trait * 1.2);
+    const dir = g ? 1 : -1, tl = police * 0.7;
+    s += `<polygon points="${P(tip, ya)} ${P(tip + dir * tl, ya - tl * 0.4)} ${P(tip + dir * tl, ya + tl * 0.4)}" fill="${col}"/>`;
+  } else if ((type === 'porte' && mode === 'battante') || (type === 'fenetre' && (mode === 'battant' || mode === 'oscillo'))) {
+    const sens = interieur || mode === 'oscillo' ? 1 : -1;
+    const charn = gauche ? xg : xd, libre = gauche ? xd : xg;
+    const sweep = (gauche ? 1 : 0) ^ (sens === 1 ? 0 : 1);
+    s += `<path d="M${P(libre, 0)} A${r(w)},${r(w)} 0 0 ${sweep} ${P(charn, sens * w)} L${P(charn, 0)}" fill="none" stroke="${col}" stroke-width="${r(trait * 0.8)}" stroke-dasharray="${r(trait * 2)} ${r(trait * 1.5)}"/>`;
+    s += line(charn, 0, charn, sens * w, trait * 1.2);
+  }
+  // Petite cote : distance du coin gauche au bord gauche de l'ouverture.
+  if (xg > 0) {
+    const yc = -police * 2.5;
+    const m = T(xg / 2, yc - police * 0.6);
+    s += `<line x1="${T(0, yc).x.toFixed(2)}" y1="${T(0, yc).y.toFixed(2)}" x2="${T(xg, yc).x.toFixed(2)}" y2="${T(xg, yc).y.toFixed(2)}" stroke="${col}" stroke-width="${r(police * 0.07)}"/>`;
+    s += `<text x="${r(m.x)}" y="${r(m.y)}" fill="${col}" font-size="${r(police * 0.85)}" text-anchor="middle" ${FONT}>${fmt(xg)}</text>`;
+  }
+  return s;
 }
