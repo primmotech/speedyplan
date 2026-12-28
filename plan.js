@@ -5,6 +5,7 @@
 // est en dessous et on tourne dans le sens des aiguilles d'une montre.
 // (Le modèle de geometry.js est le même, simplement tracé sans retournement.)
 import { analyser, sommets, nomCardinal, orientationFacade } from './geometry.js';
+import { fleche, texteRouge, ROUGE } from './dessins.js';
 
 const D2R = Math.PI / 180;
 const SOMBRE = { fond: 'none', mur: '#4cc2ff', remplissage: 'rgba(76,194,255,.10)', texte: '#e6edf3', doux: '#8b9bab', porte: '#f0b429', erreur: '#ff6b6b', ok: '#3fb97f' };
@@ -39,7 +40,7 @@ export function legende(etat) {
 /**
  * opt.clair      : fond blanc (export)
  * opt.legende    : lignes de texte sous le dessin
- * opt.apercu     : {longueur} du mur en cours de saisie, dessiné en pointillé
+ * opt.mesure     : {focus:'longueur'|'angle', longueur, angle} : mur en cours de saisie, valeur à mesurer en rouge
  * opt.fermeture  : murs proposés par la fermeture automatique, dessinés en fantôme
  */
 export function planSVG(etat, opt = {}) {
@@ -49,33 +50,40 @@ export function planSVG(etat, opt = {}) {
   const porte = etat.entree.porte;
   const d = porte.distanceCoinGauche, w = porte.largeur;
   const avecPorte = w > 0 && d != null && d >= 0;
-  const ap = !ferme && opt.apercu && opt.apercu.longueur > 0 ? opt.apercu : null;
-  const fant = !ferme && !ap && opt.fermeture ? opt.fermeture : null;
+  const fant = !ferme && opt.fermeture ? opt.fermeture : null;
+  const me = !ferme && !fant && opt.mesure ? opt.mesure : null;
   const n = murs.length;
 
-  if (!n && !ap && !avecPorte) {
+  if (!n && !me && !avecPorte) {
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 120"><text x="150" y="64" fill="${c.doux}" font-size="13" text-anchor="middle" ${FONT}>Le dessin se construit au fil des mesures</text></svg>`;
   }
 
   const a = analyser(murs, ferme);
   const pts = a.pts;
 
-  // Segments provisoires (pointillés) : mur en cours, ou mur d'entrée supposé.
-  const prov = []; // {p, q, texte}
-  if (!ferme) {
+  // Mur en cours de mesure : flèche rouge (longueur) ou arc rouge (angle).
+  let rouge = null;
+  if (me) {
     const dep = pts[n];
-    if (ap) {
-      const h = a.cap * D2R;
-      prov.push({ p: dep, q: { x: dep.x + ap.longueur * Math.cos(h), y: dep.y + ap.longueur * Math.sin(h) }, texte: fmt(ap.longueur) });
-    } else if (n === 0 && avecPorte) {
-      prov.push({ p: { x: 0, y: 0 }, q: { x: d + w + Math.max(d, 40), y: 0 }, texte: null });
+    const h = a.cap * D2R;
+    const defaut = n === 0 ? (avecPorte ? d + w + Math.max(d, 40) : 300) : murs[n - 1].longueur;
+    const connu = me.longueur > 0;
+    const Ls = connu ? me.longueur : defaut;
+    const q = { x: dep.x + Ls * Math.cos(h), y: dep.y + Ls * Math.sin(h) };
+    rouge = { p: dep, q, Ls, connu, h, focus: me.focus };
+    if (me.focus === 'angle') {
+      rouge.angle = me.angle > 0 && me.angle < 360 ? me.angle : 90;
+      const h2 = h + Math.PI - rouge.angle * D2R;
+      const Lc = Math.max(Math.min(Ls * 0.5, 120), 40);
+      rouge.suite = { x: q.x + Lc * Math.cos(h2), y: q.y + Lc * Math.sin(h2) };
+      rouge.h2 = h2;
     }
   }
   let fantPts = null;
   if (fant) fantPts = sommets([...murs, ...fant]).pts.slice(n);
 
   // Emprise du dessin.
-  const tous = [...pts, ...prov.flatMap((s) => [s.p, s.q]), ...(fantPts || [])];
+  const tous = [...pts, ...(rouge ? [rouge.q, ...(rouge.suite ? [rouge.suite] : [])] : []), ...(fantPts || [])];
   const xs = tous.map((p) => p.x), ys = tous.map((p) => p.y);
   if (avecPorte) { xs.push(d, d + w); ys.push(-w, w); }
   let minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
@@ -104,11 +112,24 @@ export function planSVG(etat, opt = {}) {
     svg += `<circle cx="${r(pts[n].x)}" cy="${r(pts[n].y)}" r="${r(trait * 2.5)}" fill="${c.erreur}"/>`;
   }
 
-  // Mur en cours / mur d'entrée supposé (pointillés).
   const pointille = `${r(trait * 3)} ${r(trait * 2)}`;
-  for (const s of prov) {
-    svg += `<line x1="${r(s.p.x)}" y1="${r(s.p.y)}" x2="${r(s.q.x)}" y2="${r(s.q.y)}" stroke="${c.mur}" stroke-width="${r(trait)}" stroke-dasharray="${pointille}" stroke-linecap="round" opacity=".85"/>`;
-    if (s.texte) svg += etiquette(s.p, s.q, s.texte, police, c.texte, 700, true);
+  if (rouge) {
+    const { p, q, connu } = rouge;
+    svg += `<line x1="${r(p.x)}" y1="${r(p.y)}" x2="${r(q.x)}" y2="${r(q.y)}" stroke="${c.mur}" stroke-width="${r(trait)}" stroke-dasharray="${pointille}" stroke-linecap="round" opacity=".8"/>`;
+    if (rouge.focus === 'angle') {
+      const R2 = police * 3, back = rouge.h + Math.PI, ang = rouge.angle;
+      const a1 = { x: q.x + R2 * Math.cos(back), y: q.y + R2 * Math.sin(back) };
+      const a2 = { x: q.x + R2 * Math.cos(rouge.h2), y: q.y + R2 * Math.sin(rouge.h2) };
+      svg += `<line x1="${r(q.x)}" y1="${r(q.y)}" x2="${r(rouge.suite.x)}" y2="${r(rouge.suite.y)}" stroke="${c.doux}" stroke-width="${r(trait)}" stroke-dasharray="${pointille}" opacity=".8"/>`;
+      svg += `<path d="M${r(a1.x)},${r(a1.y)} A${r(R2)},${r(R2)} 0 ${ang > 180 ? 1 : 0} 0 ${r(a2.x)},${r(a2.y)}" fill="none" stroke="${ROUGE}" stroke-width="${r(trait * 2)}"/>`;
+      const mid = back - (ang * D2R) / 2;
+      svg += texteRouge(q.x + (R2 + police * 1.9) * Math.cos(mid), q.y + (R2 + police * 1.9) * Math.sin(mid) + police * 0.35, `${fmt(ang)}°`, 'middle', r(police * 1.05));
+    } else {
+      svg += fleche(p.x, p.y, q.x, q.y, r(trait * 2), r(police * 1.1));
+      const L = Math.hypot(q.x - p.x, q.y - p.y);
+      const nx = (q.y - p.y) / L, ny = -(q.x - p.x) / L;
+      svg += texteRouge((p.x + q.x) / 2 + nx * police * 1.5, (p.y + q.y) / 2 + ny * police * 1.5 + police * 0.35, connu ? fmt(rouge.Ls) : '?', 'middle', r(police * 1.1));
+    }
   }
 
   // Fermeture proposée (fantôme).
@@ -190,4 +211,41 @@ function etiquette(p, q, texte, police, couleur, graisse, _prov) {
 function cote(x1, x2, texte, taille, couleur, decal) {
   return `<line x1="${r(x1)}" y1="${r(decal)}" x2="${r(x2)}" y2="${r(decal)}" stroke="${couleur}" stroke-width="${r(taille / 12)}"/>`
     + `<text x="${r((x1 + x2) / 2)}" y="${r(decal - taille * 0.6)}" fill="${couleur}" font-size="${r(taille)}" text-anchor="middle" ${FONT}>${texte}</text>`;
+}
+
+/** Croquis de profil d'un seuil de porte, avec la flèche rouge de la hauteur à mesurer. */
+export function seuilSVG(present, hauteur) {
+  const c = SOMBRE;
+  const rouge = '#ff4d4d';
+  const sol = 150;
+  const plein = present === false;
+  const cm = present === true && hauteur > 0 ? hauteur : 12;
+  const h = plein ? 0 : Math.max(10, Math.min(70, cm * 2.2)); // pixels
+  const yS = sol - h;
+  const xm = 112; // position de la flèche
+  let s = '';
+  // Mur du bâtiment (hachures) et porte.
+  s += `<defs><pattern id="hach" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="8" stroke="${c.doux}" stroke-width="1" opacity=".5"/></pattern></defs>`;
+  s += `<rect x="215" y="20" width="75" height="${yS - 20}" fill="url(#hach)" stroke="${c.mur}" stroke-width="2"/>`;
+  s += `<rect x="204" y="30" width="9" height="${yS - 30}" fill="${c.porte}" opacity=".9"/>`;
+  // Route / trottoir et seuil.
+  s += `<line x1="10" y1="${sol}" x2="290" y2="${sol}" stroke="${c.mur}" stroke-width="3" stroke-linecap="round"/>`;
+  if (!plein) s += `<rect x="140" y="${yS}" width="75" height="${h}" fill="rgba(76,194,255,.18)" stroke="${c.mur}" stroke-width="2"/>`;
+  else s += `<line x1="140" y1="${sol}" x2="215" y2="${sol}" stroke="${c.mur}" stroke-width="3"/>`;
+  s += `<text x="60" y="${sol + 18}" fill="${c.doux}" font-size="12" text-anchor="middle" ${FONT}>route</text>`;
+  s += `<text x="177" y="${sol + 18}" fill="${c.doux}" font-size="12" text-anchor="middle" ${FONT}>seuil</text>`;
+  s += `<text x="252" y="${sol + 18}" fill="${c.doux}" font-size="12" text-anchor="middle" ${FONT}>intérieur</text>`;
+  if (!plein) {
+    // Flèche rouge verticale : du niveau de la route au dessus du seuil.
+    s += `<line x1="${xm - 12}" y1="${sol}" x2="140" y2="${sol}" stroke="${rouge}" stroke-width="1.5" stroke-dasharray="4 3"/>`;
+    s += `<line x1="${xm - 12}" y1="${yS}" x2="140" y2="${yS}" stroke="${rouge}" stroke-width="1.5" stroke-dasharray="4 3"/>`;
+    s += `<line x1="${xm}" y1="${yS + 6}" x2="${xm}" y2="${sol - 6}" stroke="${rouge}" stroke-width="3"/>`;
+    s += `<polygon points="${xm},${yS} ${xm - 6},${yS + 11} ${xm + 6},${yS + 11}" fill="${rouge}"/>`;
+    s += `<polygon points="${xm},${sol} ${xm - 6},${sol - 11} ${xm + 6},${sol - 11}" fill="${rouge}"/>`;
+    const txt = present === true && hauteur > 0 ? `${fmt(hauteur)} cm` : 'h = ?';
+    s += `<text x="${xm - 10}" y="${(yS + sol) / 2 + 4}" fill="${rouge}" font-size="15" font-weight="700" text-anchor="end" ${FONT}>${txt}</text>`;
+  } else {
+    s += `<text x="150" y="${sol - 14}" fill="${c.ok}" font-size="13" text-anchor="middle" ${FONT}>de plain-pied</text>`;
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 180" role="img" aria-label="Croquis d'un seuil de porte">${s}</svg>`;
 }

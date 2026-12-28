@@ -1,10 +1,10 @@
 import {
   analyser, fermetureAuto, repartir, orientationFacade, nomCardinal, capDepuisOrientation, norm360,
 } from './geometry.js';
-import { planSVG, legende, fmt } from './plan.js';
+import { planSVG, seuilSVG, legende, fmt } from './plan.js';
+import { porteFace, murEpaisseur, porteOuverture, boussole } from './dessins.js';
 
-const CLE = 'speedyplan.v1';
-const ETAPES = ['Adresse', 'Boussole', 'Seuil', 'Porte', 'Murs'];
+const CLE = 'speedyplan.v2';
 
 const neuf = () => ({
   etape: 0,
@@ -83,13 +83,50 @@ const champ = (label, k, opts = '') =>
   `<div class="${opts.includes('plein') ? 'plein' : ''}"><label>${label}</label>` +
   `<input data-k="${k}" ${opts.includes('num') ? 'data-num inputmode="decimal" type="text"' : 'type="text"'} ${opts.includes('cp') ? 'inputmode="numeric"' : ''} autocomplete="off"></div>`;
 
-// ---------- Navigation ----------
+/**
+ * Écran de mesure : un dessin avec une flèche rouge, un champ, rien d'autre.
+ * `dessin()` renvoie le SVG ; il est redessiné à chaque saisie.
+ */
+function ecranMesure({ aide, dessin, corps, apres }) {
+  app.innerHTML = `
+    <div class="plan" id="dessin"></div>
+    <p class="aide">${aide}</p>
+    <div class="carte">${corps}</div>`;
+  const maj = () => { $('#dessin').innerHTML = dessin(); apres && apres(); };
+  lier(app, maj);
+  maj();
+  app.querySelectorAll('input[type="text"]').forEach((inp) => inp.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); aller(etat.etape + 1); }
+  }));
+  const premier = app.querySelector('input[data-num]');
+  if (premier) premier.focus();
+}
+
+const porte = () => etat.entree.porte;
+
+// ---------- Parcours ----------
+const ETAPES = [
+  { t: 'Adresse', f: etapeAdresse },
+  { t: 'Orientation', f: etapeBoussole },
+  { t: 'Seuil', f: etapeSeuil },
+  { t: 'Épaisseur du mur', f: etapeEpaisseur },
+  { t: 'Largeur de la porte', f: () => etapePorteMesure('largeur', 'Largeur de la porte (cm)', 'entree.porte.largeur', 'Mesurez la largeur de la porte, cadre compris ou non, comme vous le souhaitez, mais toujours pareil.') },
+  { t: 'Hauteur de la porte', f: () => etapePorteMesure('hauteur', 'Hauteur de la porte (cm)', 'entree.porte.hauteur', 'Mesurez la hauteur de la porte, du sol au haut du cadre.') },
+  { t: 'Vitrage', f: etapeVitrage },
+  { t: 'Ouverture', f: etapeOuverture },
+  { t: 'Position de la porte', f: () => etapePorteMesure('distance', 'Du coin gauche au bord gauche de la porte (cm)', 'entree.porte.distanceCoinGauche', 'À l\'intérieur, face à la porte : le coin gauche est celui que vous avez à votre main gauche. C\'est aussi le coin où vous finirez la mesure.') },
+  { t: 'Murs', f: etapeMurs },
+];
+
 function barre() {
-  $('#etapes').innerHTML = ETAPES.map((n, i) =>
-    `<button type="button" data-i="${i}" class="${i === etat.etape ? 'actif' : ''}">${i + 1}. ${n}</button>`).join('');
-  $('#etapes').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => aller(+b.dataset.i)));
-  $('#prec').disabled = etat.etape === 0;
-  $('#suiv').disabled = etat.etape === ETAPES.length - 1;
+  const i = etat.etape;
+  $('#progres').innerHTML = ETAPES.map((_, k) =>
+    `<button type="button" data-i="${k}" class="${k === i ? 'actif' : k < i ? 'fait' : ''}" aria-label="Étape ${k + 1}"></button>`).join('');
+  $('#progres').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => aller(+b.dataset.i)));
+  $('#titreEtape').innerHTML = `<b>${ETAPES[i].t}</b> <span>${i + 1} / ${ETAPES.length}</span>`;
+  $('#prec').disabled = i === 0;
+  $('#suiv').disabled = i === ETAPES.length - 1;
+  document.documentElement.style.setProperty('--hh', `${$('header').offsetHeight}px`);
 }
 function aller(i) {
   arreterBoussole();
@@ -103,13 +140,13 @@ $('#suiv').addEventListener('click', () => aller(etat.etape + 1));
 
 function rendre() {
   barre();
-  [etapeAdresse, etapeBoussole, etapeSeuil, etapePorte, etapeMurs][etat.etape]();
+  ETAPES[etat.etape].f();
+  document.documentElement.style.setProperty('--hh', `${$('header').offsetHeight}px`);
 }
 
-// ---------- 1. Adresse ----------
+// ---------- Adresse ----------
 function etapeAdresse() {
   app.innerHTML = `
-    <h2>Le bien</h2>
     <p class="aide">Où se trouve le bien que vous allez mesurer ?</p>
     <div class="carte grille">
       ${champ('Code postal', 'adresse.cp', 'cp')}
@@ -121,7 +158,7 @@ function etapeAdresse() {
   lier(app);
 }
 
-// ---------- 2. Boussole ----------
+// ---------- Orientation (boussole) ----------
 let capux = null; // écouteurs de la boussole
 let capteur = null; // capteur Generic Sensor (Android / Chrome)
 let lisse = null;
@@ -136,25 +173,24 @@ function arreterBoussole() {
 
 /** Cap (0–359°, nord = 0) à partir du quaternion [x,y,z,w] d'un AbsoluteOrientationSensor. */
 function capDepuisQuaternion([x, y, z, w]) {
-  // Direction du dos du téléphone (-Z) et du haut (+Y) dans le repère terrestre (x est, y nord, z haut).
-  const dos = { e: -2 * (x * z + w * y), n: -2 * (y * z - w * x), h: -(1 - 2 * (x * x + y * y)) };
+  const dos = { e: -2 * (x * z + w * y), n: -2 * (y * z - w * x) };
   const haut = { e: 2 * (x * y - w * z), n: 1 - 2 * (x * x + z * z) };
   const v = Math.hypot(dos.e, dos.n) > 0.5 ? dos : haut; // téléphone droit : le dos ; à plat : le haut
   return norm360(Math.atan2(v.e, v.n) * 180 / Math.PI);
 }
 
 function texteFacade() {
-  if (etat.azimut == null) return '<span class="doux">Saisissez ou figez la direction visée.</span>';
+  if (etat.azimut == null) return '';
   const f = orientationFacade(etat.azimut);
-  return `Visée vers la porte : <b>${Math.round(etat.azimut)}°</b> (${nomCardinal(etat.azimut)})<br>` +
-    `Façade orientée vers le <b>${nomCardinal(f).toLowerCase()}</b> (${Math.round(f)}°)`;
+  return `Visée vers la porte : <b>${Math.round(etat.azimut)}°</b> (${nomCardinal(etat.azimut)}) · ` +
+    `façade orientée vers le <b>${nomCardinal(f).toLowerCase()}</b> (${Math.round(f)}°)`;
 }
 
 function etapeBoussole() {
   app.innerHTML = `
-    <h2>Orientation</h2>
-    <p class="aide">Placez-vous face au bien, dans la rue. Visez la porte d'entrée avec le téléphone
-      (tenu comme pour une photo, ou à plat avec le haut vers la porte), puis figez la valeur.</p>
+    <div class="plan" id="dessin"></div>
+    <p class="aide">Placez-vous dans la rue, face au bien. Visez la porte d'entrée avec le téléphone
+      (tenu comme pour une photo, ou à plat avec le haut vers la porte), puis figez la valeur. L'angle à mesurer est l'arc rouge, compté depuis le nord.</p>
     <div class="carte">
       <div class="gros" id="cap">—</div>
       <p class="centre" id="capNom">Boussole éteinte</p>
@@ -165,14 +201,17 @@ function etapeBoussole() {
     </div>
     <div class="carte">
       ${champ('Ou saisir la direction visée à la main (°)', 'azimut', 'num')}
-      <p id="facade" style="margin:10px 0 0">${texteFacade()}</p>
-    </div>
-    <p class="aide">Exemple : si vous visez la porte avec 0° (nord), la façade regarde vers le sud (180°).</p>`;
-  const maj = () => { $('#facade').innerHTML = texteFacade(); };
+      <p id="facade" class="resume" style="margin:10px 0 0">${texteFacade()}</p>
+    </div>`;
+  const maj = () => {
+    $('#facade').innerHTML = texteFacade();
+    $('#dessin').innerHTML = boussole(etat.azimut);
+  };
   const champAz = $('[data-k="azimut"]');
   lier(app, () => { if (etat.azimut != null) etat.azimut = norm360(etat.azimut); maj(); });
+  maj();
   let courant = null;
-  const diag = { absolu: 0, relatif: 0, sansCap: 0, erreur: '' };
+  const diag = { absolu: 0, relatif: 0, erreur: '' };
   const afficher = (cap) => {
     // Lissage circulaire pour stabiliser l'affichage.
     const r = cap * Math.PI / 180;
@@ -210,7 +249,7 @@ function etapeBoussole() {
       if (typeof e.webkitCompassHeading === 'number') cap = e.webkitCompassHeading;
       else if (e.alpha != null && (e.absolute || e.type === 'deviceorientationabsolute')) cap = capDepuisOrientation(e.alpha, e.beta ?? 0, e.gamma ?? 0);
       if (e.type === 'deviceorientationabsolute') diag.absolu++; else if (e.alpha != null) diag.relatif++;
-      if (cap == null) { diag.sansCap++; return; }
+      if (cap == null) return;
       afficher(cap);
     };
     window.addEventListener('deviceorientationabsolute', capux, true);
@@ -238,71 +277,78 @@ function etapeBoussole() {
   });
 }
 
-// ---------- 3. Seuil ----------
+// ---------- Seuil ----------
 function etapeSeuil() {
-  app.innerHTML = `
-    <h2>Seuil</h2>
-    <p class="aide">Y a-t-il un seuil (une marche) entre la route et la porte, ou le bien est-il de plain-pied avec la route ?</p>
-    <div class="carte">
+  ecranMesure({
+    aide: 'Y a-t-il un seuil (une marche) entre la route et la porte, ou le bien est-il de plain-pied avec la route ? Si oui, mesurez sa hauteur : c\'est la flèche rouge.',
+    dessin: () => seuilSVG(etat.seuil.present, etat.seuil.hauteur),
+    corps: `
       <div class="choix">
         <button type="button" data-k="seuil.present" data-v="false">De plain-pied</button>
         <button type="button" data-k="seuil.present" data-v="true">Il y a un seuil</button>
       </div>
-      <div id="hauteurSeuil" style="margin-top:12px">${champ('Hauteur du seuil (cm)', 'seuil.hauteur', 'num')}</div>
-    </div>`;
-  const maj = () => { $('#hauteurSeuil').hidden = etat.seuil.present !== true; };
-  lier(app, maj);
-  maj();
+      <div id="hauteurSeuil" style="margin-top:12px">${champ('Hauteur du seuil (cm)', 'seuil.hauteur', 'num')}</div>`,
+    apres: () => { $('#hauteurSeuil').hidden = etat.seuil.present !== true; },
+  });
 }
 
-// ---------- 4. Porte et mur d'entrée ----------
-function etapePorte() {
-  app.innerHTML = `
-    <h2>Porte d'entrée</h2>
-    <p class="aide">Vous êtes à l'intérieur, face à la porte par laquelle vous venez d'entrer. Mesurez le mur d'entrée et la porte.</p>
-    <div class="plan" id="plan"></div>
-    <div class="carte grille">
-      ${champ('Épaisseur du mur (cm)', 'entree.epaisseurMur', 'num')}
-      ${champ('Largeur de la porte (cm)', 'entree.porte.largeur', 'num')}
-      ${champ('Hauteur de la porte (cm)', 'entree.porte.hauteur', 'num')}
-      <div class="plein">
-        <label>Vitrage</label>
-        <div class="coches">
-          <label class="coche"><input type="checkbox" data-k="entree.porte.vitreHaut"> Vitrée en haut</label>
-          <label class="coche"><input type="checkbox" data-k="entree.porte.vitreBas"> Vitrée en bas</label>
-        </div>
-      </div>
-      <div class="plein">
-        <label>Ouverture de la porte</label>
-        <div class="choix">
-          <button type="button" data-k="entree.porte.ouverture" data-v="interieur">Vers l'intérieur</button>
-          <button type="button" data-k="entree.porte.ouverture" data-v="exterieur">Vers l'extérieur</button>
-        </div>
-      </div>
-      <div class="plein">
-        <label>Charnières (vues de l'intérieur, en regardant la porte)</label>
-        <div class="choix">
-          <button type="button" data-k="entree.porte.charniere" data-v="gauche">À gauche</button>
-          <button type="button" data-k="entree.porte.charniere" data-v="droite">À droite</button>
-        </div>
-      </div>
-    </div>
-    <div class="carte">
-      ${champ('Du coin gauche du mur au bord gauche de la porte (cm)', 'entree.porte.distanceCoinGauche', 'num plein')}
-      <p class="aide" style="margin:8px 0 0">Le coin gauche est celui que vous avez à votre main gauche, à l'intérieur, en regardant la porte. C'est aussi le coin où vous finirez la mesure.</p>
-    </div>`;
-  const majPlan = () => { $('#plan').innerHTML = planSVG(etat); };
-  lier(app, majPlan);
-  majPlan();
+// ---------- Porte et mur d'entrée ----------
+function etapeEpaisseur() {
+  ecranMesure({
+    aide: 'Vous venez d\'entrer. Mesurez l\'épaisseur du mur d\'entrée, dans l\'embrasure de la porte : c\'est la flèche rouge.',
+    dessin: () => murEpaisseur(etat.entree.epaisseurMur),
+    corps: champ('Épaisseur du mur (cm)', 'entree.epaisseurMur', 'num'),
+  });
 }
 
-// ---------- 5. Murs ----------
+function etapePorteMesure(mesure, label, chemin, aide) {
+  ecranMesure({
+    aide,
+    dessin: () => porteFace(mesure, porte()),
+    corps: champ(label, chemin, 'num'),
+  });
+}
+
+function etapeVitrage() {
+  ecranMesure({
+    aide: 'La porte est-elle vitrée ? Touchez ce qui est vitré.',
+    dessin: () => porteFace('vitrage', porte()),
+    corps: `<div class="coches">
+      <label class="coche"><input type="checkbox" data-k="entree.porte.vitreHaut"> Vitrée en haut</label>
+      <label class="coche"><input type="checkbox" data-k="entree.porte.vitreBas"> Vitrée en bas</label>
+    </div>`,
+  });
+}
+
+function etapeOuverture() {
+  ecranMesure({
+    aide: 'Comment s\'ouvre la porte ? Charnières vues de l\'intérieur, en regardant la porte.',
+    dessin: () => porteOuverture(porte()),
+    corps: `
+      <label>Ouverture</label>
+      <div class="choix" style="margin-bottom:12px">
+        <button type="button" data-k="entree.porte.ouverture" data-v="interieur">Vers l'intérieur</button>
+        <button type="button" data-k="entree.porte.ouverture" data-v="exterieur">Vers l'extérieur</button>
+      </div>
+      <label>Charnières</label>
+      <div class="choix">
+        <button type="button" data-k="entree.porte.charniere" data-v="gauche">À gauche</button>
+        <button type="button" data-k="entree.porte.charniere" data-v="droite">À droite</button>
+      </div>`,
+  });
+}
+
+// ---------- Murs ----------
+let focusMesure = 'longueur';
+let voirFantome = false;
+
 function etapeMurs() {
+  focusMesure = 'longueur';
+  voirFantome = false;
   app.innerHTML = `
     <div class="plan" id="plan"></div>
     <div class="carte">
-      <h2>Contour intérieur</h2>
-      <p class="aide">Face au mur de la porte, partez du coin gauche et mesurez le mur d'entrée, puis tournez dans le sens des aiguilles d'une montre. Le dernier mur revient au coin gauche.</p>
+      <p class="aide">Face au mur de la porte, partez du coin gauche et mesurez le mur d'entrée, puis tournez dans le sens des aiguilles d'une montre. Le dernier mur revient au coin gauche. La valeur à saisir est en rouge sur le dessin.</p>
       <div class="entete-mur"><span></span><span>Longueur (cm)</span><span>Angle avec le suivant (°)</span><span></span></div>
       <div id="lignes"></div>
       <div id="ajout">
@@ -324,7 +370,10 @@ function etapeMurs() {
       <div class="grille" style="margin-bottom:10px">
         <div><label>Angle au coin de départ (°)</label><input data-k="piece.angleA" data-num type="text" inputmode="decimal"></div>
       </div>
-      <button id="bAuto" type="button">Fermer la pièce</button>
+      <div class="lignes">
+        <button id="bFant" type="button" class="sec">Voir sur le dessin</button>
+        <button id="bAuto" type="button">Fermer la pièce</button>
+      </div>
     </div>
     <div class="carte" id="statut" hidden></div>
     <div class="carte" id="export" hidden>
@@ -341,11 +390,16 @@ function etapeMurs() {
   majMurs();
 
   const nL = $('#nL'), nA = $('#nA');
+  const regard = (f) => () => { focusMesure = f; voirFantome = false; majMurs(); };
+  nL.addEventListener('focus', regard('longueur'));
+  nA.addEventListener('focus', regard('angle'));
   nL.addEventListener('input', majMurs);
+  nA.addEventListener('input', majMurs);
   nL.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); nA.focus(); nA.select(); } });
   nA.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); ajouter(false); } });
   $('#bSuiv').addEventListener('click', () => ajouter(false));
   $('#bDern').addEventListener('click', () => ajouter(true));
+  $('#bFant').addEventListener('click', () => { voirFantome = !voirFantome; majMurs(); });
   $('#bAuto').addEventListener('click', () => {
     const f = fermetureAuto(etat.piece.murs, etat.piece.angleA ?? 90);
     if (!f) return;
@@ -362,6 +416,7 @@ function etapeMurs() {
     sauver();
     rendre();
   });
+  if (!etat.piece.ferme) nL.focus();
 }
 
 function ajouter(dernier) {
@@ -373,6 +428,7 @@ function ajouter(dernier) {
   sauver();
   $('#nL').value = '';
   $('#nA').value = '90';
+  focusMesure = 'longueur';
   rendreLignes();
   majMurs();
   if (!dernier) $('#nL').focus();
@@ -407,18 +463,20 @@ function rendreLignes() {
 
 function majMurs() {
   const { murs, ferme } = etat.piece;
-  const apercu = $('#nL') ? { longueur: nombre($('#nL').value) } : null;
+  const nL = $('#nL'), nA = $('#nA');
   const sugg0 = !ferme && murs.length >= 2 ? fermetureAuto(murs, etat.piece.angleA ?? 90) : null;
-  $('#plan').innerHTML = planSVG(etat, { apercu, fermeture: sugg0 ? sugg0.murs : null });
+  const mesure = !ferme && nL ? { focus: focusMesure, longueur: nombre(nL.value), angle: nombre(nA.value) } : null;
+  $('#plan').innerHTML = planSVG(etat, { mesure, fermeture: voirFantome && sugg0 ? sugg0.murs : null });
 
   // Fermeture automatique proposée dès 2 murs.
   const sugg = $('#sugg');
   sugg.hidden = ferme || murs.length < 2;
   if (!sugg.hidden) {
-    const f = fermetureAuto(murs, etat.piece.angleA ?? 90);
-    $('#bAuto').disabled = !f;
-    $('#suggTexte').innerHTML = f
-      ? `Mur ${murs.length + 1} : <b>${fmt(f.murs[0].longueur)} cm</b> (angle ${fmt(f.murs[0].angle)}°)<br>Mur ${murs.length + 2} : <b>${fmt(f.murs[1].longueur)} cm</b> (angle ${fmt(f.murs[1].angle)}° avec le mur 1)`
+    $('#bAuto').disabled = !sugg0;
+    $('#bFant').disabled = !sugg0;
+    $('#bFant').textContent = voirFantome ? 'Masquer' : 'Voir sur le dessin';
+    $('#suggTexte').innerHTML = sugg0
+      ? `Mur ${murs.length + 1} : <b>${fmt(sugg0.murs[0].longueur)} cm</b> (angle ${fmt(sugg0.murs[0].angle)}°)<br>Mur ${murs.length + 2} : <b>${fmt(sugg0.murs[1].longueur)} cm</b> (angle ${fmt(sugg0.murs[1].angle)}° avec le mur 1)`
       : 'Impossible avec ces angles : mesurez un mur de plus.';
   }
   $('#ajout').hidden = ferme;
@@ -429,7 +487,6 @@ function majMurs() {
   $('#export').hidden = st.hidden;
   if (!st.hidden) {
     const a = analyser(murs, true);
-    const infos = [`Surface : <b>${fmt(a.aire / 10000)} m²</b> (${murs.length} murs)`];
     const okPos = a.ecart <= 0.5, okAng = Math.abs(a.ecartAngle) <= 0.2;
     let html = '';
     if (okPos && okAng) html = `<p class="ok">✓ La pièce se ferme.</p>`;
@@ -438,8 +495,8 @@ function majMurs() {
         (okAng ? '' : `, somme des angles décalée de <b>${fmt(a.ecartAngle)}°</b>`) + `.</p>
         <div class="lignes"><button id="bRep" type="button">Répartir l'écart</button></div>`;
     }
-    html += `<p class="resume">${infos.join('<br>')}</p>`;
-    const p = etat.entree.porte;
+    html += `<p class="resume">Surface : <b>${fmt(a.aire / 10000)} m²</b> (${murs.length} murs)</p>`;
+    const p = porte();
     if (p.largeur > 0 && p.distanceCoinGauche != null && p.distanceCoinGauche + p.largeur > murs[0].longueur) {
       html += `<p class="danger-t">La porte dépasse la longueur du mur 1.</p>`;
     }
