@@ -5,18 +5,22 @@ import { contourExterieur, listeOuvertures } from './plan.js';
 
 const D2R = Math.PI / 180;
 const r2 = (n) => Math.round(n * 100) / 100;
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const FONT = 'font-family="system-ui,sans-serif"';
 
 /** Les pièces, de la première à la pièce en cours de mesure (toujours la dernière). */
 export function salles(etat) {
   const courante = {
     piece: etat.piece, entree: etat.entree, ouvertures: etat.ouvertures, nbOuv: etat.nbOuv,
-    epaisseurs: etat.epaisseurs, hauteurs: etat.hauteurs, lien: etat.lien || null,
+    epaisseurs: etat.epaisseurs, hauteurs: etat.hauteurs, lien: etat.lien || null, nom: etat.nom || '',
   };
   return [...(etat.pieces || []), courante];
 }
 
 /** Une pièce vue comme un état complet (pour planSVG, construire…). */
+/** Nom d'une pièce : celui qu'on lui a donné, sinon « Pièce n ». */
+export const nomSalle = (s, j) => (s && s.nom && s.nom.trim()) || `Pièce ${j + 1}`;
+
 export const vue = (etat, salle) => ({ ...etat, ...salle });
 
 const epMur = (s, i) => {
@@ -327,7 +331,7 @@ export function planEnsembleSVG(etat, opt = {}) {
     svg += `<polygon points="${exts[j].map(P).join(' ')}" fill="rgba(76,194,255,.30)" stroke="none"/>`;
     svg += `<polygon points="${poly[j].map(P).join(' ')}" fill="${mal ? 'rgba(255,107,107,.30)' : '#18222c'}" stroke="${mal ? '#ff6b6b' : '#4cc2ff'}" stroke-width="${r2(trait * 1.4)}"/>`;
     const cx = poly[j].reduce((a, p) => a + p.x, 0) / poly[j].length, cy = poly[j].reduce((a, p) => a + p.y, 0) / poly[j].length;
-    svg += `<text x="${r2(cx)}" y="${r2(cy)}" fill="#e6edf3" font-size="${r2(police)}" font-weight="700" text-anchor="middle" dominant-baseline="middle" ${FONT}>Pièce ${j + 1}</text>`;
+    svg += `<text x="${r2(cx)}" y="${r2(cy)}" fill="#e6edf3" font-size="${r2(police)}" font-weight="700" text-anchor="middle" dominant-baseline="middle" ${FONT}>${esc(nomSalle(s, j))}</text>`;
   });
 
   // Ouvertures de chaque pièce (la porte d'entrée de Pièce n>1 est celle de la pièce d'origine : on ne la redessine pas).
