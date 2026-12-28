@@ -1,0 +1,173 @@
+// Vue 3D de la pièce : murs avec épaisseur, hauteurs (constantes ou variables), portes et fenêtres découpées.
+// Moteur maison (projection orthographique + tri des faces), sans dépendance, qui fonctionne hors ligne.
+import { analyser } from './geometry.js';
+import { listeOuvertures, contourExterieur } from './plan.js';
+
+const DEF = { porte: { h: 215, allege: 0 }, ouverture: { h: 215, allege: 0 }, fenetre: { h: 110, allege: 90 } };
+const HBASE = 250;
+
+/** Profil de hauteur d'un mur : fonction H(s) (s en cm depuis le premier coin) et points de rupture. */
+function profilMur(etat, i) {
+  const h = etat.hauteurs && etat.hauteurs[i];
+  if (h && h.constante === false) {
+    const pts = (h.points || []).filter((p) => p.x != null && p.h > 0).sort((a, b) => a.x - b.x);
+    if (pts.length) {
+      const H = (s) => {
+        if (s <= pts[0].x) return pts[0].h;
+        const d = pts[pts.length - 1];
+        if (s >= d.x) return d.h;
+        for (let k = 1; k < pts.length; k++) {
+          const a = pts[k - 1], b = pts[k];
+          if (s <= b.x) return b.x === a.x ? b.h : a.h + ((b.h - a.h) * (s - a.x)) / (b.x - a.x);
+        }
+        return d.h;
+      };
+      return { H, bps: pts.map((p) => p.x) };
+    }
+  }
+  const v = h && h.valeur > 0 ? h.valeur : HBASE;
+  return { H: () => v, bps: [] };
+}
+
+/** Construit les faces 3D (repère : x, y = -y du plan, z vers le haut). null si la pièce n'est pas fermée. */
+export function construire(etat) {
+  const murs = etat.piece.murs, n = murs.length;
+  if (!etat.piece.ferme || n < 3) return null;
+  const P = analyser(murs, true).pts.slice(0, n);
+  const ep = (i) => (etat.epaisseurs && etat.epaisseurs[i] > 0 ? etat.epaisseurs[i] : 0);
+  const E = contourExterieur(P, ep);
+  const ouvs = listeOuvertures(etat, n);
+  const W = (x, y, z) => ({ x, y: -y, z });
+  const faces = [];
+  const sortant = [];
+  let hmax = 0;
+
+  for (let i = 0; i < n; i++) {
+    const p = P[i], q = P[(i + 1) % n];
+    const L = Math.hypot(q.x - p.x, q.y - p.y);
+    if (L < 1) { sortant.push({ x: 0, y: 0 }); continue; }
+    const u = { x: (q.x - p.x) / L, y: (q.y - p.y) / L };
+    const out = { x: u.y, y: -u.x };
+    sortant.push({ x: out.x, y: -out.y });
+    const t = ep(i);
+    const I = (s, z) => W(p.x + u.x * s, p.y + u.y * s, z);
+    const O = (s, z) => {
+      if (s <= 0.001) return W(E[i].x, E[i].y, z);
+      if (s >= L - 0.001) return W(E[(i + 1) % n].x, E[(i + 1) % n].y, z);
+      return W(p.x + u.x * s + out.x * t, p.y + u.y * s + out.y * t, z);
+    };
+    const M = (s, z) => W(p.x + u.x * s + out.x * t / 2, p.y + u.y * s + out.y * t / 2, z);
+    const { H, bps } = profilMur(etat, i);
+    const mine = ouvs.filter((x) => x.mur === i).map(({ o }) => {
+      const d = DEF[o.type || 'porte'];
+      const s0 = Math.max(0.5, o.distanceCoinGauche), s1 = Math.min(L - 0.5, o.distanceCoinGauche + o.largeur);
+      const z0 = (o.type || 'porte') === 'fenetre' ? (o.allege != null && o.allege >= 0 ? o.allege : d.allege) : 0;
+      const hh = o.hauteur > 0 ? o.hauteur : d.h;
+      return { o, s0, s1, z0, z1: z0 + hh };
+    }).filter((x) => x.s1 - x.s0 > 1);
+    const cuts = new Set([0, L]);
+    for (const b of bps) if (b > 0 && b < L) cuts.add(b);
+    for (const x of mine) { cuts.add(x.s0); cuts.add(x.s1); }
+    const xs = [...cuts].sort((a, b) => a - b);
+
+    for (let k = 1; k < xs.length; k++) {
+      const xa = xs[k - 1], xb = xs[k];
+      if (xb - xa < 0.01) continue;
+      const topA = H(xa), topB = H(xb);
+      hmax = Math.max(hmax, topA, topB);
+      const xm = (xa + xb) / 2;
+      const ov = mine.find((x) => xm >= x.s0 && xm <= x.s1);
+      const quad = (z1a, z1b, z2a, z2b, avecCap) => {
+        faces.push({ mur: i, kind: 'inner', pts: [I(xa, z1a), I(xb, z1b), I(xb, z2b), I(xa, z2a)] });
+        faces.push({ mur: i, kind: 'outer', pts: [O(xa, z1a), O(xb, z1b), O(xb, z2b), O(xa, z2a)] });
+        if (avecCap) faces.push({ mur: i, kind: 'cap', pts: [I(xa, z2a), I(xb, z2b), O(xb, z2b), O(xa, z2a)] });
+      };
+      if (!ov) quad(0, 0, topA, topB, true);
+      else {
+        if (ov.z0 > 0.5) quad(0, 0, Math.min(ov.z0, topA), Math.min(ov.z0, topB), false);
+        const zt = ov.z1;
+        if (Math.max(topA, topB) > zt + 0.5) quad(zt, zt, Math.max(topA, zt), Math.max(topB, zt), true);
+        else if (zt >= Math.min(topA, topB)) {
+          // l'ouverture monte jusqu'au dessus du mur : pas de linteau, pas de dessus ici
+        }
+      }
+    }
+    for (const x of mine) {
+      const top = Math.min(H(x.s0), H(x.s1));
+      const z1 = Math.min(x.z1, top), z0 = Math.min(x.z0, z1);
+      const rev = (a, b, c, d) => faces.push({ mur: i, kind: 'reveal', pts: [a, b, c, d] });
+      rev(I(x.s0, z0), I(x.s0, z1), O(x.s0, z1), O(x.s0, z0));
+      rev(I(x.s1, z0), I(x.s1, z1), O(x.s1, z1), O(x.s1, z0));
+      if (z0 > 0.5) rev(I(x.s0, z0), I(x.s1, z0), O(x.s1, z0), O(x.s0, z0));
+      if (z1 < top - 0.5) rev(I(x.s0, z1), I(x.s1, z1), O(x.s1, z1), O(x.s0, z1));
+      const type = x.o.type || 'porte';
+      if (type !== 'ouverture') {
+        faces.push({ mur: i, kind: type === 'fenetre' ? 'glass' : 'door', pts: [M(x.s0, z0), M(x.s1, z0), M(x.s1, z1), M(x.s0, z1)] });
+      }
+    }
+  }
+
+  faces.push({ mur: -1, kind: 'floor', pts: P.map((p) => W(p.x, p.y, 0)) });
+  const cx = P.reduce((s, p) => s + p.x, 0) / n, cy = P.reduce((s, p) => s + p.y, 0) / n;
+  hmax = hmax || HBASE;
+  const rayon = Math.max(...E.map((p) => Math.hypot(p.x - cx, p.y - cy)), hmax / 2);
+  return { faces, sortant, centre: { x: cx, y: -cy, z: hmax / 2 }, rayon: Math.hypot(rayon, hmax / 2), hmax };
+}
+
+const COULEURS = { inner: [58, 82, 105], outer: [86, 118, 148], cap: [150, 180, 205], reveal: [105, 134, 160], floor: [34, 50, 64] };
+const LUMIERE = (() => { const v = [-0.35, -0.5, 0.8], l = Math.hypot(...v); return v.map((x) => x / l); })();
+
+function normale(pts) {
+  const [a, b, c] = pts;
+  const ux = b.x - a.x, uy = b.y - a.y, uz = b.z - a.z, vx = c.x - a.x, vy = c.y - a.y, vz = c.z - a.z;
+  const n = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
+  const l = Math.hypot(...n) || 1;
+  return n.map((x) => x / l);
+}
+
+/** Projette (orthographique) : azimut az, élévation el (rad). Renvoie les faces à tracer, de l'arrière vers l'avant. */
+export function projeter(m, w, h, cam, devant = false) {
+  const ca = Math.cos(cam.az), sa = Math.sin(cam.az), ce = Math.cos(cam.el), se = Math.sin(cam.el);
+  const echelle = (Math.min(w, h) / (2 * m.rayon * 1.15)) * cam.zoom;
+  const proj = (p) => {
+    const x = p.x - m.centre.x, y = p.y - m.centre.y, z = p.z - m.centre.z;
+    const x1 = x * ca - y * sa, y1 = x * sa + y * ca;
+    return { X: w / 2 + x1 * echelle, Y: h / 2 - (y1 * se + z * ce) * echelle, d: y1 * ce - z * se };
+  };
+  const cache = (i) => {
+    if (devant || i < 0 || cam.el > 1.3) return false;
+    const o = m.sortant[i];
+    return o.x * sa + o.y * ca < -0.25; // la face extérieure regarde vers l'observateur
+  };
+  const res = [];
+  for (const f of m.faces) {
+    if (cache(f.mur)) continue;
+    const P = f.pts.map(proj);
+    const d = f.kind === 'floor' ? 1e9 : P.reduce((s, p) => s + p.d, 0) / P.length;
+    let fill;
+    if (f.kind === 'glass') fill = 'rgba(127,214,255,0.35)';
+    else if (f.kind === 'door') fill = 'rgba(240,180,41,0.7)';
+    else {
+      const n = normale(f.pts);
+      const k = 0.55 + 0.45 * Math.abs(n[0] * LUMIERE[0] + n[1] * LUMIERE[1] + n[2] * LUMIERE[2]);
+      const c = COULEURS[f.kind];
+      fill = `rgb(${Math.round(c[0] * k)},${Math.round(c[1] * k)},${Math.round(c[2] * k)})`;
+    }
+    res.push({ P, d, fill, kind: f.kind });
+  }
+  return res.sort((a, b) => b.d - a.d);
+}
+
+export function dessiner(ctx, w, h, m, cam, devant = false) {
+  ctx.clearRect(0, 0, w, h);
+  for (const f of projeter(m, w, h, cam, devant)) {
+    ctx.beginPath();
+    f.P.forEach((p, i) => (i ? ctx.lineTo(p.X, p.Y) : ctx.moveTo(p.X, p.Y)));
+    ctx.closePath();
+    ctx.fillStyle = f.fill;
+    ctx.fill();
+    ctx.strokeStyle = f.kind === 'glass' || f.kind === 'door' ? f.fill : 'rgba(15,20,25,0.55)';
+    ctx.lineWidth = f.kind === 'floor' ? 0 : 0.8;
+    if (ctx.lineWidth) ctx.stroke();
+  }
+}

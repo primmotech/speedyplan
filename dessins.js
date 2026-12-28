@@ -115,7 +115,7 @@ function hauteurEn(points, x, plat) {
  * mesure : largeur | hauteur | allege | distance | hmur | point | null (flèche rouge de la valeur en cours).
  * point : {x, h} en cours de saisie quand mesure = 'point'.
  */
-export function murFace({ longueur, ouvs = [], courant = null, mesure = null, hauteur = HBASE, point = null }) {
+export function murFace({ longueur, ouvs = [], courant = null, mesure = null, hauteur = HBASE, point = null, titre = null }) {
   const points = Array.isArray(hauteur)
     ? hauteur.filter((p) => p.x != null && p.h > 0).sort((a, b) => a.x - b.x)
     : [];
@@ -138,6 +138,7 @@ export function murFace({ longueur, ouvs = [], courant = null, mesure = null, ha
   const dessus = [{ x: 0, h: hauteurEn(points, 0, plat) }, ...points.filter((p) => p.x > 0 && p.x < L), { x: L, h: hauteurEn(points, L, plat) }];
   s += `<polygon points="0,${R(HMUR)} ${dessus.map((p) => `${R(p.x)},${R(Y(p.h))}`).join(' ')} ${R(L)},${R(HMUR)}" fill="url(#hachM)" stroke="${C.mur}" stroke-width="2" stroke-linejoin="round"/>`;
   s += `<line x1="${R(-m * 0.7)}" y1="${R(HMUR)}" x2="${R(L + m * 0.7)}" y2="${R(HMUR)}" stroke="${C.mur}" stroke-width="3" stroke-linecap="round"/>`;
+  if (titre) s += `<text x="${R(L)}" y="${R(top + 18 * k)}" fill="${C.doux}" font-size="${R(13 * k)}" text-anchor="end" ${FONT}>${titre}</text>`;
   // Cote de la hauteur de base (mur à hauteur constante, hors saisie de la hauteur).
   if (!variable && mesure !== 'hmur') {
     s += `<line x1="${R(L + m * 0.3)}" y1="${R(Y(plat))}" x2="${R(L + m * 0.3)}" y2="${R(HMUR)}" stroke="${C.doux}" stroke-width="1" stroke-dasharray="3 3"/>`;
@@ -206,7 +207,7 @@ export function murFace({ longueur, ouvs = [], courant = null, mesure = null, ha
 
 /** Compatibilité : mur du contexte + ouverture en cours. */
 export function ouvFace(mesure, o, ctx = {}) {
-  return murFace({ longueur: ctx.longueur, ouvs: ctx.ouvs || [], courant: o, mesure, hauteur: ctx.hauteur ?? HBASE });
+  return murFace({ longueur: ctx.longueur, ouvs: ctx.ouvs || [], courant: o, mesure, hauteur: ctx.hauteur ?? HBASE, titre: ctx.titre || null });
 }
 export const porteFace = (mesure, p, ctx = {}) => ouvFace(mesure, { type: 'porte', mode: 'battante', ...p }, ctx);
 

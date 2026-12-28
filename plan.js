@@ -323,7 +323,7 @@ export function seuilSVG(hauteur) {
 }
 
 /** Ouvertures à dessiner : la porte d'entrée (mur 1) puis celles des autres relevés. */
-function listeOuvertures(etat, n) {
+export function listeOuvertures(etat, n) {
   const res = [];
   const p = etat.entree.porte;
   if (p.largeur > 0 && p.distanceCoinGauche != null && p.distanceCoinGauche >= 0) res.push({ o: { type: 'porte', mode: 'battante', ...p }, mur: 0 });
@@ -391,7 +391,7 @@ function ouvertureSVG(o, p, q, c, trait, police) {
 }
 
 /** Contour extérieur : chaque mur est décalé vers l'extérieur de son épaisseur ep(i) ; les coins sont des intersections. */
-function contourExterieur(P, ep) {
+export function contourExterieur(P, ep) {
   const n = P.length;
   const u = [], nn = [];
   for (let i = 0; i < n; i++) {

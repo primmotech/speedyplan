@@ -2,6 +2,7 @@ import {
   analyser, fermetureAuto, repartir, ajuster, orientationFacade, nomCardinal, capDepuisOrientation, norm360,
 } from './geometry.js';
 import { planSVG, seuilSVG, legende, fmt } from './plan.js';
+import { construire, dessiner } from './vue3d.js';
 import { porteFace, murEpaisseur, porteOuverture, boussole, ouvFace, murFace, ouvertureHaut, murVide, murOuvertures, pictogramme } from './dessins.js';
 
 const CLE = 'speedyplan.v2';
@@ -98,12 +99,16 @@ const champ = (label, k, opts = '') =>
  * Écran de mesure : un dessin avec une flèche rouge, un champ, rien d'autre.
  * `dessin()` renvoie le SVG ; il est redessiné à chaque saisie.
  */
-function ecranMesure({ aide, dessin, corps, apres, sansCadre = false }) {
+function ecranMesure({ aide, dessin, corps, apres, sansCadre = false, planMur = null }) {
   app.innerHTML = `
-    <div class="plan" id="dessin"></div>
+    ${planMur != null ? '<div class="duo"><div class="plan" id="mini"></div><div class="plan" id="dessin"></div></div>' : '<div class="plan" id="dessin"></div>'}
     <p class="aide">${aide}</p>
     <div class="${sansCadre ? 'hors' : 'carte'}">${corps}</div>`;
-  const maj = () => { $('#dessin').innerHTML = dessin(); apres && apres(); };
+  const maj = () => {
+    if (planMur != null) $('#mini').innerHTML = planSVG(etat, { murActif: planMur });
+    $('#dessin').innerHTML = dessin();
+    apres && apres();
+  };
   lier(app, maj);
   maj();
   app.querySelectorAll('input[type="text"]').forEach((inp) => inp.addEventListener('keydown', (e) => {
@@ -126,7 +131,7 @@ function ctxMur(i, exclu) {
   for (const o of etat.ouvertures) {
     if (o.mur === i && o !== exclu && o.type && o.largeur > 0 && o.distanceCoinGauche != null) ouvs.push(o);
   }
-  return { longueur: m ? m.longueur : undefined, ouvs, hauteur: hauteurPour(i) };
+  return { longueur: m ? m.longueur : undefined, ouvs, hauteur: hauteurPour(i), titre: m ? `Mur ${i + 1} · ${fmt(m.longueur)} cm` : undefined };
 }
 
 /** Hauteur du mur i pour le dessin : un nombre (constante) ou une liste de points (variable). */
@@ -166,6 +171,7 @@ function parcours() {
   for (let i = 0; i < n; i++) P.push({ t: `Mur ${i + 1} · épaisseur`, f: () => etapeEpaisseurMurPlan(i) });
   for (let i = 0; i < n; i++) P.push({ t: `Mur ${i + 1} · hauteur`, f: () => etapeHauteur(i) });
   P.push({ t: 'Plan terminé', f: etapePlanFinal });
+  P.push({ t: 'Vue 3D', f: etapeVue3D });
   return P;
 }
 
@@ -619,7 +625,7 @@ function etapeNbOuv(i) {
 
 function etapeTypeOuv(o) {
   app.innerHTML = `
-    <div class="plan" id="dessin">${murFace({ longueur: ctxMur(o.mur, o).longueur, ouvs: ctxMur(o.mur, o).ouvs })}</div>
+    <div class="duo"><div class="plan" id="mini">${planSVG(etat, { murActif: o.mur })}</div><div class="plan" id="dessin">${murFace({ longueur: ctxMur(o.mur, o).longueur, ouvs: ctxMur(o.mur, o).ouvs, hauteur: ctxMur(o.mur, o).hauteur, titre: ctxMur(o.mur, o).titre })}</div></div>
     <p class="aide">Quel type d'ouverture ?</p>
     <div class="types">
       ${['porte', 'fenetre', 'ouverture'].map((t) => `<button type="button" data-t="${t}" class="${o.type === t ? 'on' : ''}">${pictogramme(t)}<span>${t === 'ouverture' ? 'Ouverture sans porte ni fenêtre' : LIBELLE[t]}</span></button>`).join('')}
@@ -643,6 +649,7 @@ function etapeEpaisseurOuv(o) {
   }
   ecranMesure({
     aide: 'Mesurez l\'épaisseur du mur à cet endroit : c\'est la flèche rouge. (Reprise de la mesure précédente sur ce mur : corrigez-la si elle change.)',
+    planMur: o.mur,
     dessin: () => murEpaisseur(o.epaisseur, o.type),
     corps: champ('Épaisseur du mur (cm)', chem(o, 'epaisseur'), 'num'),
   });
@@ -651,6 +658,7 @@ function etapeEpaisseurOuv(o) {
 function etapeOuvMesure(o, mesure, label, k, aide) {
   ecranMesure({
     aide,
+    planMur: o.mur,
     dessin: () => ouvFace(mesure, o, ctxMur(o.mur, o)),
     corps: champ(label, chem(o, k), 'num'),
   });
@@ -659,6 +667,7 @@ function etapeOuvMesure(o, mesure, label, k, aide) {
 function etapeVitrageOuv(o) {
   ecranMesure({
     aide: 'La porte est-elle vitrée ? Touchez ce qui est vitré.',
+    planMur: o.mur,
     dessin: () => ouvFace('vitrage', o, ctxMur(o.mur, o)),
     corps: `<div class="coches">
       <label class="coche"><input type="checkbox" data-k="${chem(o, 'vitreHaut')}"> Vitrée en haut</label>
@@ -698,6 +707,7 @@ function etapeModeOuv(o) {
   ecranMesure({
     sansCadre: true,
     aide: porteT ? 'Comment s\'ouvre la porte ?' : 'Comment s\'ouvre la fenêtre ? Charnières vues de l\'intérieur, en regardant le mur.',
+    planMur: o.mur,
     dessin: () => (porteT ? ouvertureHaut(o) : ouvFace('mode', o, ctxMur(o.mur, o))),
     corps,
     apres: () => {
@@ -748,19 +758,26 @@ function etapeEpaisseurMurPlan(i) {
 
 // ---------- Hauteur des murs ----------
 function etapeHauteur(i) {
-  if (!etat.hauteurs[i]) etat.hauteurs[i] = { constante: true, valeur: 250, points: [] };
+  const L = etat.piece.murs[i].longueur;
+  if (!etat.hauteurs[i]) {
+    // On reprend la hauteur saisie pour le mur précédent (sa dernière hauteur si elle était variable).
+    const prev = i > 0 ? etat.hauteurs[i - 1] : null;
+    let v = 250;
+    if (prev) v = prev.constante === false ? ((prev.points || []).slice(-1)[0] || {}).h || prev.valeur || 250 : (prev.valeur > 0 ? prev.valeur : 250);
+    etat.hauteurs[i] = { constante: true, valeur: v, points: [] };
+    sauver();
+  }
   const h = etat.hauteurs[i];
   if (!h.points) h.points = [];
-  const L = etat.piece.murs[i].longueur;
   const ch = (k) => `hauteurs.${i}.${k}`;
   app.innerHTML = `
-    <div class="plan" id="dessin"></div>
-    <p class="aide">Mur ${i + 1} : la hauteur du mur (du sol au plafond) est-elle la même partout ?</p>
+    <div class="duo"><div class="plan" id="mini"></div><div class="plan" id="dessin"></div></div>
+    <p class="aide"><b>Mur ${i + 1} · longueur ${fmt(L)} cm.</b> La hauteur du mur (du sol au plafond) est-elle la même partout ?</p>
     <div class="choix" style="margin-bottom:12px">${bouton(ch('constante'), 'true', 'Hauteur constante')}${bouton(ch('constante'), 'false', 'Hauteur variable')}</div>
     <div id="gConst" class="carte">${champ('Hauteur du mur (cm)', ch('valeur'), 'num plein')}</div>
     <div id="gVar" hidden>
       <div class="carte">
-        <p class="aide">Mesurez chaque point où la hauteur change, à partir du premier coin du mur (le coin gauche). N'oubliez pas le dernier coin.</p>
+        <p class="aide">Mesurez chaque point où la hauteur change, à partir du premier coin du mur (le coin gauche). Le tableau est prérempli avec la hauteur précédente : corrigez-la.</p>
         <div class="entete-mur"><span></span><span>Distance du 1er coin (cm)</span><span>Hauteur (cm)</span><span></span></div>
         <div id="lignesH"></div>
         <div class="grille" style="margin-top:8px">
@@ -768,28 +785,35 @@ function etapeHauteur(i) {
           <div><label>Hauteur (cm)</label><input id="nH" type="text" inputmode="decimal" autocomplete="off"></div>
         </div>
       </div>
-      <div class="lignes" style="margin-bottom:12px"><button id="bPoint" type="button">Ajouter le point</button></div>
+      <div class="lignes" style="margin-bottom:12px">
+        <button id="bPoint" type="button">Ajouter le point</button>
+        <button id="bFin" type="button" class="sec">Fin du mur</button>
+      </div>
+      <p class="aide">« Fin du mur » place le point au dernier coin (${fmt(L)} cm) avec la hauteur saisie : pas besoin de taper la distance.</p>
     </div>`;
   const nD = $('#nD'), nH = $('#nH');
+  const variable = () => h.constante === false;
   const maj = () => {
-    const variable = h.constante === false;
-    $('#gConst').hidden = variable;
-    $('#gVar').hidden = !variable;
+    $('#gConst').hidden = variable();
+    $('#gVar').hidden = !variable();
+    $('#mini').innerHTML = planSVG(etat, { murActif: i });
     $('#dessin').innerHTML = murFace({
       longueur: L,
       ouvs: ctxMur(i).ouvs,
-      hauteur: variable ? h.points : (h.valeur > 0 ? h.valeur : 250),
-      mesure: variable ? 'point' : 'hmur',
-      point: variable ? { x: nombre(nD.value), h: nombre(nH.value) } : null,
+      hauteur: variable() ? h.points : (h.valeur > 0 ? h.valeur : 250),
+      mesure: variable() ? 'point' : 'hmur',
+      point: variable() ? { x: nombre(nD.value), h: nombre(nH.value) } : null,
+      titre: `Mur ${i + 1} · ${fmt(L)} cm`,
     });
   };
   const lignes = () => {
+    h.points.sort((a, b) => a.x - b.x);
     $('#lignesH').innerHTML = h.points.map((p, k) => `
       <div class="mur" data-k="${k}">
         <b>${k + 1}</b>
         <input data-champ="x" type="text" inputmode="decimal" value="${p.x}">
         <input data-champ="h" type="text" inputmode="decimal" value="${p.h}">
-        ${k === h.points.length - 1 ? '<button type="button" class="danger" data-sup title="Supprimer ce point">✕</button>' : '<span></span>'}
+        <button type="button" class="danger" data-sup title="Supprimer ce point">✕</button>
       </div>`).join('');
     $('#lignesH').querySelectorAll('.mur').forEach((ligne) => {
       const k = +ligne.dataset.k;
@@ -797,34 +821,109 @@ function etapeHauteur(i) {
         h.points[k][inp.dataset.champ] = nombre(inp.value) ?? 0;
         sauver(); maj();
       }));
-      const sup = ligne.querySelector('[data-sup]');
-      if (sup) sup.addEventListener('click', () => { h.points.pop(); sauver(); lignes(); maj(); });
+      ligne.querySelector('[data-sup]').addEventListener('click', () => { h.points.splice(k, 1); sauver(); lignes(); maj(); });
     });
-    nD.value = h.points.length ? '' : '0';
   };
-  const ajoutPoint = () => {
-    const x = nombre(nD.value), hh = nombre(nH.value);
-    if (x == null || x < 0 || x > L) { nD.focus(); return; }
+  // Prérempli : début et fin du mur à la hauteur courante.
+  const prerempli = () => {
+    if (variable() && !h.points.length) {
+      const v = h.valeur > 0 ? h.valeur : 250;
+      h.points = [{ x: 0, h: v }, { x: L, h: v }];
+      sauver();
+      lignes();
+    }
+  };
+  const ajoutPoint = (finMur) => {
+    const hh = nombre(nH.value);
+    const x = finMur ? L : nombre(nD.value);
+    if (!finMur && (x == null || x < 0 || x > L)) { nD.focus(); return; }
     if (!(hh > 0)) { nH.focus(); return; }
-    h.points.push({ x, h: hh });
+    const existant = h.points.find((p) => Math.abs(p.x - x) < 0.01);
+    if (existant) existant.h = hh; else h.points.push({ x, h: hh });
     sauver();
-    nH.value = '';
+    nD.value = ''; nH.value = '';
     lignes(); maj();
-    nD.focus();
+    (finMur ? nH : nD).focus();
   };
-  lier(app, () => {
-    if (h.constante === false && !h.points.length) nD.value = '0';
-    maj();
-  });
+  lier(app, () => { prerempli(); maj(); });
+  prerempli();
   lignes();
   maj();
   nD.addEventListener('input', maj);
   nH.addEventListener('input', maj);
   nD.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); nH.focus(); } });
-  nH.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); ajoutPoint(); } });
-  $('#bPoint').addEventListener('click', ajoutPoint);
+  nH.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); ajoutPoint(false); } });
+  $('#bPoint').addEventListener('click', () => ajoutPoint(false));
+  $('#bFin').addEventListener('click', () => ajoutPoint(true));
   app.querySelectorAll('#gConst input').forEach((inp) => inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); aller(etat.etape + 1); } }));
-  if (h.constante !== false) $('#gConst input').focus();
+  if (!variable()) $('#gConst input').focus();
+}
+
+// ---------- Vue 3D ----------
+let cam3d = { az: 0.5, el: 0.65, zoom: 1 };
+let devant3d = false;
+function etapeVue3D() {
+  const m = construire(etat);
+  if (!m) { app.innerHTML = '<p class="aide">La vue 3D demande une pièce fermée avec ses murs.</p>'; return; }
+  app.innerHTML = `
+    <canvas id="cv3d" class="cv3d"></canvas>
+    <p class="aide" style="text-align:center">Glissez pour tourner · pincez ou molette pour zoomer</p>
+    <div class="lignes" style="margin-bottom:12px">
+      <button id="bDevant" type="button" class="sec"></button>
+      <button id="bRecentre" type="button" class="sec">Recentrer</button>
+    </div>
+    <div class="lignes" style="margin-bottom:12px"><button id="bPng3d" type="button">Télécharger PNG</button></div>`;
+  const cv = $('#cv3d');
+  const ctx = cv.getContext('2d');
+  let w = 0, h = 0;
+  const taille = () => {
+    const dpr = window.devicePixelRatio || 1;
+    w = cv.clientWidth; h = cv.clientHeight;
+    cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  };
+  const rendu = () => {
+    dessiner(ctx, w, h, m, cam3d, devant3d);
+    $('#bDevant').textContent = `Murs de devant : ${devant3d ? 'visibles' : 'masqués'}`;
+  };
+  taille(); rendu();
+  window.onresize = () => { taille(); rendu(); };
+  const borne = (v, a, b) => Math.max(a, Math.min(b, v));
+  const ptrs = new Map();
+  let d0 = 0;
+  const ecart = () => { const [a, b] = [...ptrs.values()]; return Math.hypot(a.x - b.x, a.y - b.y) || 1; };
+  cv.addEventListener('pointerdown', (e) => {
+    cv.setPointerCapture(e.pointerId);
+    ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (ptrs.size === 2) d0 = ecart();
+  });
+  cv.addEventListener('pointermove', (e) => {
+    const p = ptrs.get(e.pointerId);
+    if (!p) return;
+    if (ptrs.size === 1) {
+      cam3d.az += (e.clientX - p.x) * 0.01;
+      cam3d.el = borne(cam3d.el + (e.clientY - p.y) * 0.008, 0.12, 1.5);
+      p.x = e.clientX; p.y = e.clientY;
+    } else {
+      p.x = e.clientX; p.y = e.clientY;
+      if (ptrs.size === 2) { const d = ecart(); cam3d.zoom = borne(cam3d.zoom * d / d0, 0.4, 4); d0 = d; }
+    }
+    rendu();
+  });
+  const fin = (e) => ptrs.delete(e.pointerId);
+  cv.addEventListener('pointerup', fin);
+  cv.addEventListener('pointercancel', fin);
+  cv.addEventListener('wheel', (e) => { e.preventDefault(); cam3d.zoom = borne(cam3d.zoom * (e.deltaY < 0 ? 1.1 : 0.9), 0.4, 4); rendu(); }, { passive: false });
+  $('#bDevant').addEventListener('click', () => { devant3d = !devant3d; rendu(); });
+  $('#bRecentre').addEventListener('click', () => { cam3d = { az: 0.5, el: 0.65, zoom: 1 }; rendu(); });
+  $('#bPng3d').addEventListener('click', () => {
+    const rouge = document.createElement('canvas');
+    rouge.width = cv.width; rouge.height = cv.height;
+    const c2 = rouge.getContext('2d');
+    c2.fillStyle = '#182029'; c2.fillRect(0, 0, rouge.width, rouge.height);
+    c2.drawImage(cv, 0, 0);
+    rouge.toBlob((b) => enregistrer(b, 'vue3d.png'), 'image/png');
+  });
 }
 
 // ---------- Plan final ----------

@@ -86,3 +86,8 @@ input:focus, select:focus { outline: 2px solid var(--accent); border-color: var(
 .types button.on { border-color: var(--accent); background: var(--accent-fonce); }
 .hors { margin-bottom: 12px; }
 .hors label { margin-top: 4px; }
+.duo { position: sticky; top: var(--hh, 78px); z-index: 4; background: var(--bg); }
+.duo .plan { margin-bottom: 6px; }
+.duo #mini svg { max-height: 17dvh; }
+.duo #dessin svg { max-height: 21dvh; }
+.cv3d { display: block; width: 100%; height: min(58dvh, 460px); background: var(--carte); border: 1px solid var(--bord); border-radius: 12px; touch-action: none; margin-bottom: 8px; }
