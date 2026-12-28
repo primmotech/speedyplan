@@ -1377,7 +1377,9 @@ function etapeVue3D() {
       <button id="bDevant" type="button" class="sec"></button>
       <button id="bRecentre" type="button" class="sec">Recentrer</button>
     </div>
-    <div class="lignes" style="margin-bottom:12px"><button id="bPng3d" type="button">Télécharger PNG</button></div>`;
+    <div class="lignes" style="margin-bottom:12px"><button id="bPlan2d" type="button">Retour au plan 2D · modifier une pièce</button></div>
+    <div class="lignes" style="margin-bottom:12px"><button id="bPng3d" type="button" class="sec">Télécharger PNG</button></div>`;
+  $('#bPlan2d').addEventListener('click', () => versEtape('Pièces'));
   const cv = $('#cv3d');
   const ctx = cv.getContext('2d');
   let w = 0, h = 0;
