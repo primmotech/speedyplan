@@ -2,7 +2,7 @@ import {
   analyser, fermetureAuto, repartir, ajuster, orientationFacade, nomCardinal, capDepuisOrientation, norm360,
 } from './geometry.js';
 import { planSVG, seuilSVG, legende, fmt } from './plan.js';
-import { porteFace, murEpaisseur, porteOuverture, boussole, ouvFace, ouvertureHaut, murVide, murOuvertures, pictogramme } from './dessins.js';
+import { porteFace, murEpaisseur, porteOuverture, boussole, ouvFace, murFace, ouvertureHaut, murVide, murOuvertures, pictogramme } from './dessins.js';
 
 const CLE = 'speedyplan.v2';
 
@@ -111,6 +111,20 @@ function ecranMesure({ aide, dessin, corps, apres, sansCadre = false }) {
 
 const porte = () => etat.entree.porte;
 
+/** Mur i et ses ouvertures déjà relevées (sans `exclu`), pour dessiner le mur à l'échelle au fur et à mesure. */
+function ctxMur(i, exclu) {
+  const m = etat.piece.murs[i];
+  const ouvs = [];
+  if (i === 0 && exclu !== 'entree') {
+    const p = porte();
+    if (p.largeur > 0 && p.distanceCoinGauche != null) ouvs.push({ type: 'porte', mode: 'battante', ...p });
+  }
+  for (const o of etat.ouvertures) {
+    if (o.mur === i && o !== exclu && o.type && o.largeur > 0 && o.distanceCoinGauche != null) ouvs.push(o);
+  }
+  return { longueur: m ? m.longueur : undefined, ouvs };
+}
+
 // ---------- Parcours ----------
 const ETAPES_BASE = [
   { t: 'Adresse', f: etapeAdresse },
@@ -179,8 +193,16 @@ function etapeAdresse() {
       ${champ('Rue', 'adresse.rue', 'plein')}
       ${champ('Numéro', 'adresse.numero')}
       ${champ('Boîte', 'adresse.boite')}
-    </div>`;
+    </div>
+    <div class="lignes" style="margin-top:24px"><button id="bSuppr" type="button" class="danger">Supprimer la fiche</button></div>`;
   lier(app);
+  $('#bSuppr').addEventListener('click', () => {
+    if (!confirm('Supprimer cette fiche et tout son contenu ?')) return;
+    arreterBoussole();
+    etat = neuf();
+    sauver();
+    rendre();
+  });
 }
 
 // ---------- Orientation (boussole) ----------
@@ -327,7 +349,7 @@ function etapeEpaisseur() {
 function etapePorteMesure(mesure, label, chemin, aide) {
   ecranMesure({
     aide,
-    dessin: () => porteFace(mesure, porte()),
+    dessin: () => porteFace(mesure, porte(), ctxMur(0, 'entree')),
     corps: champ(label, chemin, 'num'),
   });
 }
@@ -335,7 +357,7 @@ function etapePorteMesure(mesure, label, chemin, aide) {
 function etapeVitrage() {
   ecranMesure({
     aide: 'La porte est-elle vitrée ? Touchez ce qui est vitré.',
-    dessin: () => porteFace('vitrage', porte()),
+    dessin: () => porteFace('vitrage', porte(), ctxMur(0, 'entree')),
     corps: `<div class="coches">
       <label class="coche"><input type="checkbox" data-k="entree.porte.vitreHaut"> Vitrée en haut</label>
       <label class="coche"><input type="checkbox" data-k="entree.porte.vitreBas"> Vitrée en bas</label>
@@ -381,33 +403,31 @@ function etapeMurs() {
           <div><label>Longueur (cm)</label><input id="nL" type="text" inputmode="decimal" autocomplete="off"></div>
           <div><label>Angle avec le mur suivant (°)</label><input id="nA" type="text" inputmode="decimal" value="90" autocomplete="off"></div>
         </div>
-        <div class="lignes" style="margin-top:10px">
-          <button id="bSuiv" type="button">Mur suivant</button>
-          <button id="bDern" type="button" class="sec">C'est le dernier mur</button>
-        </div>
         <p class="aide" style="margin:8px 0 0">Pour le dernier mur, l'angle est celui avec le mur 1.</p>
       </div>
     </div>
-    <div class="carte sugg" id="sugg" hidden>
-      <h2>Fermer la pièce automatiquement ?</h2>
-      <p id="suggTexte"></p>
-      <div class="grille" style="margin-bottom:10px">
-        <div><label>Angle au coin de départ (°)</label><input data-k="piece.angleA" data-num type="text" inputmode="decimal"></div>
+    <div class="lignes" id="boutonsAjout" style="margin-bottom:12px">
+      <button id="bSuiv" type="button">Mur suivant</button>
+      <button id="bDern" type="button" class="sec">C'est le dernier mur</button>
+    </div>
+    <div id="sugg" hidden>
+      <div class="carte sugg">
+        <h2>Fermer la pièce automatiquement ?</h2>
+        <p id="suggTexte"></p>
+        <div class="grille">
+          <div><label>Angle au coin de départ (°)</label><input data-k="piece.angleA" data-num type="text" inputmode="decimal"></div>
+        </div>
       </div>
-      <div class="lignes">
+      <div class="lignes" style="margin-bottom:12px">
         <button id="bFant" type="button" class="sec">Voir sur le dessin</button>
         <button id="bAuto" type="button">Fermer la pièce</button>
       </div>
     </div>
-    <div class="carte" id="statut" hidden></div>
-    <div class="carte" id="export" hidden>
-      <h2>Plan</h2>
-      <div class="lignes">
-        <button id="bSvg" type="button">Télécharger SVG</button>
-        <button id="bPng" type="button" class="sec">Télécharger PNG</button>
-      </div>
-    </div>
-    <div class="lignes" style="margin:16px 0"><button id="bNeuf" type="button" class="danger">Nouveau relevé</button></div>`;
+    <div id="statut" hidden></div>
+    <div class="lignes" id="export" hidden style="margin-bottom:12px">
+      <button id="bSvg" type="button">Télécharger SVG</button>
+      <button id="bPng" type="button" class="sec">Télécharger PNG</button>
+    </div>`;
 
   lier(app, majMurs);
   rendreLignes();
@@ -433,14 +453,12 @@ function etapeMurs() {
   });
   $('#bSvg').addEventListener('click', () => telecharger('svg'));
   $('#bPng').addEventListener('click', () => telecharger('png'));
-  $('#bNeuf').addEventListener('click', () => {
-    if (!confirm('Effacer ce relevé et recommencer ?')) return;
-    arreterBoussole();
-    etat = neuf();
-    sauver();
-    rendre();
-  });
   if (!etat.piece.ferme) nL.focus();
+}
+
+function montrerAjout(v) {
+  $('#ajout').hidden = !v;
+  $('#boutonsAjout').hidden = !v;
 }
 
 function ajouter(dernier) {
@@ -481,7 +499,7 @@ function rendreLignes() {
       sauver(); rendreLignes(); majMurs();
     });
   });
-  $('#ajout').hidden = etat.piece.ferme;
+  montrerAjout(!etat.piece.ferme);
   $('#titreAjout').textContent = `Mur ${murs.length + 1}`;
 }
 
@@ -503,7 +521,7 @@ function majMurs() {
       ? `Mur ${murs.length + 1} : <b>${fmt(sugg0.murs[0].longueur)} cm</b> (angle ${fmt(sugg0.murs[0].angle)}°)<br>Mur ${murs.length + 2} : <b>${fmt(sugg0.murs[1].longueur)} cm</b> (angle ${fmt(sugg0.murs[1].angle)}° avec le mur 1)`
       : 'Impossible avec ces angles : mesurez un mur de plus.';
   }
-  $('#ajout').hidden = ferme;
+  montrerAjout(!ferme);
   barre();
 
   // Statut de la pièce fermée.
@@ -513,21 +531,22 @@ function majMurs() {
   if (!st.hidden) {
     const a = analyser(murs, true);
     const okPos = a.ecart <= 0.5, okAng = Math.abs(a.ecartAngle) <= 0.2;
-    let html = '';
+    let html = '', boutons = '';
     if (okPos && okAng) html = `<p class="ok">✓ La pièce se ferme.</p>`;
     else {
       html = `<p class="alerte">La pièce ne se ferme pas tout à fait : écart de <b>${fmt(a.ecart)} cm</b>` +
         (okAng ? '' : `, somme des angles décalée de <b>${fmt(a.ecartAngle)}°</b>`) + `.</p>
         <p class="resume">L'ajustement garde les angles à 90° ou 270° et corrige d'abord la longueur des murs.</p>
-        <div class="lignes"><button id="bRep" type="button">Ajuster automatiquement</button></div>`;
+`;
+      boutons += '<button id="bRep" type="button">Ajuster automatiquement</button>';
     }
     html += `<p class="resume">Surface : <b>${fmt(a.aire / 10000)} m²</b> (${murs.length} murs)</p>`;
     const p = porte();
     if (p.largeur > 0 && p.distanceCoinGauche != null && p.distanceCoinGauche + p.largeur > murs[0].longueur) {
       html += `<p class="danger-t">La porte dépasse la longueur du mur 1.</p>`;
     }
-    html += `<div class="lignes"><button id="bSuite" type="button">Suite : les ouvertures des murs ›</button><button id="bRouvrir" type="button" class="sec">Ajouter ou corriger des murs</button></div>`;
-    st.innerHTML = html;
+    boutons += '<button id="bSuite" type="button">Suite : les ouvertures des murs ›</button><button id="bRouvrir" type="button" class="sec">Ajouter ou corriger des murs</button>';
+    st.innerHTML = `<div class="carte">${html}</div><div class="lignes" style="margin-bottom:12px">${boutons}</div>`;
     const rep = $('#bRep');
     if (rep) rep.addEventListener('click', () => {
       etat.piece.murs = ajuster(etat.piece.murs) || repartir(etat.piece.murs);
@@ -586,7 +605,7 @@ function etapeNbOuv(i) {
 
 function etapeTypeOuv(o) {
   app.innerHTML = `
-    <div class="plan" id="dessin">${murVide()}</div>
+    <div class="plan" id="dessin">${murFace({ longueur: ctxMur(o.mur, o).longueur, ouvs: ctxMur(o.mur, o).ouvs })}</div>
     <p class="aide">Quel type d'ouverture ?</p>
     <div class="types">
       ${['porte', 'fenetre', 'ouverture'].map((t) => `<button type="button" data-t="${t}" class="${o.type === t ? 'on' : ''}">${pictogramme(t)}<span>${t === 'ouverture' ? 'Ouverture sans porte ni fenêtre' : LIBELLE[t]}</span></button>`).join('')}
@@ -618,7 +637,7 @@ function etapeEpaisseurOuv(o) {
 function etapeOuvMesure(o, mesure, label, k, aide) {
   ecranMesure({
     aide,
-    dessin: () => ouvFace(mesure, o),
+    dessin: () => ouvFace(mesure, o, ctxMur(o.mur, o)),
     corps: champ(label, chem(o, k), 'num'),
   });
 }
@@ -626,7 +645,7 @@ function etapeOuvMesure(o, mesure, label, k, aide) {
 function etapeVitrageOuv(o) {
   ecranMesure({
     aide: 'La porte est-elle vitrée ? Touchez ce qui est vitré.',
-    dessin: () => ouvFace('vitrage', o),
+    dessin: () => ouvFace('vitrage', o, ctxMur(o.mur, o)),
     corps: `<div class="coches">
       <label class="coche"><input type="checkbox" data-k="${chem(o, 'vitreHaut')}"> Vitrée en haut</label>
       <label class="coche"><input type="checkbox" data-k="${chem(o, 'vitreBas')}"> Vitrée en bas</label>
@@ -665,7 +684,7 @@ function etapeModeOuv(o) {
   ecranMesure({
     sansCadre: true,
     aide: porteT ? 'Comment s\'ouvre la porte ?' : 'Comment s\'ouvre la fenêtre ? Charnières vues de l\'intérieur, en regardant le mur.',
-    dessin: () => (porteT ? ouvertureHaut(o) : ouvFace('mode', o)),
+    dessin: () => (porteT ? ouvertureHaut(o) : ouvFace('mode', o, ctxMur(o.mur, o))),
     corps,
     apres: () => {
       const g = (id) => $(id);
@@ -704,12 +723,9 @@ function etapePlanFinal() {
   app.innerHTML = `
     <div class="plan" id="plan"></div>
     <div class="carte" id="bilan"></div>
-    <div class="carte">
-      <h2>Plan</h2>
-      <div class="lignes">
-        <button id="bSvg" type="button">Télécharger SVG</button>
-        <button id="bPng" type="button" class="sec">Télécharger PNG</button>
-      </div>
+    <div class="lignes" style="margin-bottom:12px">
+      <button id="bSvg" type="button">Télécharger SVG</button>
+      <button id="bPng" type="button" class="sec">Télécharger PNG</button>
     </div>`;
   $('#plan').innerHTML = planSVG(etat);
   const nb = (t) => etat.ouvertures.filter((o) => o.type === t && o.mur < etat.piece.murs.length).length;

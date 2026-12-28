@@ -29,71 +29,136 @@ const valeur = (v, unite = 'cm') => (v > 0 ? `${fmt(v)} ${unite}` : `? ${unite}`
 const COUL = { porte: C.porte, fenetre: '#7fd6ff', ouverture: '#d9e2ec' };
 const dist = (o) => o.distanceCoinGauche;
 
-/**
- * Vue de face d'un mur vu de l'intérieur, avec une ouverture (porte, fenêtre, ouverture libre).
- * mesure : largeur | hauteur | allege | distance | vitrage | mode | rien
- */
-export function ouvFace(mesure, o) {
+const HMUR = 250; // hauteur de base d'un mur, en cm
+const DEF = {
+  porte: { largeur: 90, hauteur: 215, allege: 0 },
+  ouverture: { largeur: 90, hauteur: 215, allege: 0 },
+  fenetre: { largeur: 120, hauteur: 110, allege: 90 },
+};
+
+/** Dimensions d'une ouverture, avec des valeurs courantes tant qu'elles ne sont pas mesurées. */
+function dimsOuv(o) {
+  const d = DEF[o.type || 'porte'];
+  return {
+    w: o.largeur > 0 ? o.largeur : d.largeur,
+    h: o.hauteur > 0 ? o.hauteur : d.hauteur,
+    allege: (o.type || 'porte') === 'fenetre' ? (o.allege != null && o.allege >= 0 ? o.allege : d.allege) : 0,
+  };
+}
+
+/** Dessine une ouverture en unités du mur (cm). y vers le bas, le sol est à y = HMUR. */
+function symbole(o, x0, w, yTop, yBot, k) {
   const type = o.type || 'porte';
   const col = COUL[type];
-  const x0 = 105, w = 90, sol = 175;
-  const y0 = type === 'fenetre' ? 70 : 55;
-  const yb = type === 'fenetre' ? 125 : sol;
-  const h = yb - y0;
-  let s = `<rect x="15" y="15" width="270" height="${sol - 15}" fill="url(#hach)" stroke="${C.mur}" stroke-width="2"/>`;
-  s += `<line x1="5" y1="${sol}" x2="295" y2="${sol}" stroke="${C.mur}" stroke-width="3" stroke-linecap="round"/>`;
-  const vitre = (x, ww, yy, hh, actif) => `<rect x="${x}" y="${yy}" width="${ww}" height="${hh}" fill="${actif ? C.verre : 'none'}" stroke="${actif ? C.mur : C.doux}" stroke-width="2" ${actif ? '' : 'stroke-dasharray="4 4" opacity=".55"'}/>`;
-  if (type === 'ouverture') {
-    s += `<rect x="${x0}" y="${y0}" width="${w}" height="${h}" fill="${C.fond}" stroke="${col}" stroke-width="3" stroke-dasharray="7 5"/>`;
-  } else if (type === 'fenetre') {
-    s += `<rect x="${x0}" y="${y0}" width="${w}" height="${h}" fill="${C.fond}" stroke="${col}" stroke-width="4"/>`;
-    s += `<rect x="${x0 + 6}" y="${y0 + 6}" width="${w - 12}" height="${h - 12}" fill="${C.verre}" stroke="${col}" stroke-width="1.5"/>`;
+  const h = yBot - yTop;
+  const g = Math.min(w, h) * 0.07;
+  const vitre = (x, ww, yy, hh, actif) => `<rect x="${r(x)}" y="${r(yy)}" width="${r(ww)}" height="${r(hh)}" fill="${actif ? C.verre : 'none'}" stroke="${actif ? C.mur : C.doux}" stroke-width="2" ${actif ? '' : 'stroke-dasharray="4 4" opacity=".55"'}/>`;
+  if (type === 'ouverture') return `<rect x="${r(x0)}" y="${r(yTop)}" width="${r(w)}" height="${r(h)}" fill="${C.fond}" stroke="${col}" stroke-width="3" stroke-dasharray="7 5"/>`;
+  let s = `<rect x="${r(x0)}" y="${r(yTop)}" width="${r(w)}" height="${r(h)}" fill="${C.fond}" stroke="${col}" stroke-width="4"/>`;
+  if (type === 'fenetre') {
+    s += `<rect x="${r(x0 + g)}" y="${r(yTop + g)}" width="${r(w - 2 * g)}" height="${r(h - 2 * g)}" fill="${C.verre}" stroke="${col}" stroke-width="1.5"/>`;
     const mode = o.mode || 'fixe';
+    const ym = (yTop + yBot) / 2;
     if (mode === 'double') {
       const mil = x0 + w / 2;
-      s += `<line x1="${mil}" y1="${y0 + 6}" x2="${mil}" y2="${yb - 6}" stroke="${col}" stroke-width="3"/>`;
-      s += `<polyline points="${mil - 2},${y0 + 6} ${x0 + 6},${(y0 + yb) / 2} ${mil - 2},${yb - 6}" fill="none" stroke="${col}" stroke-width="1.8"/>`;
-      s += `<polyline points="${mil + 2},${y0 + 6} ${x0 + w - 6},${(y0 + yb) / 2} ${mil + 2},${yb - 6}" fill="none" stroke="${col}" stroke-width="1.8"/>`;
+      s += `<line x1="${r(mil)}" y1="${r(yTop + g)}" x2="${r(mil)}" y2="${r(yBot - g)}" stroke="${col}" stroke-width="3"/>`;
+      s += `<polyline points="${r(mil - 1)},${r(yTop + g)} ${r(x0 + g)},${r(ym)} ${r(mil - 1)},${r(yBot - g)}" fill="none" stroke="${col}" stroke-width="1.8"/>`;
+      s += `<polyline points="${r(mil + 1)},${r(yTop + g)} ${r(x0 + w - g)},${r(ym)} ${r(mil + 1)},${r(yBot - g)}" fill="none" stroke="${col}" stroke-width="1.8"/>`;
     } else if (mode !== 'fixe') {
       const gch = o.charniere !== 'droite';
-      const hx = gch ? x0 + 6 : x0 + w - 6, fx = gch ? x0 + w - 6 : x0 + 6;
-      s += `<polyline points="${fx},${y0 + 6} ${hx},${(y0 + yb) / 2} ${fx},${yb - 6}" fill="none" stroke="${col}" stroke-width="1.8"/>`;
-      if (mode === 'oscillo') s += `<polyline points="${x0 + 6},${y0 + 6} ${x0 + w / 2},${yb - 6} ${x0 + w - 6},${y0 + 6}" fill="none" stroke="${col}" stroke-width="1.8" stroke-dasharray="4 3"/>`;
+      const hx = gch ? x0 + g : x0 + w - g, fx = gch ? x0 + w - g : x0 + g;
+      s += `<polyline points="${r(fx)},${r(yTop + g)} ${r(hx)},${r(ym)} ${r(fx)},${r(yBot - g)}" fill="none" stroke="${col}" stroke-width="1.8"/>`;
+      if (mode === 'oscillo') s += `<polyline points="${r(x0 + g)},${r(yTop + g)} ${r(x0 + w / 2)},${r(yBot - g)} ${r(x0 + w - g)},${r(yTop + g)}" fill="none" stroke="${col}" stroke-width="1.8" stroke-dasharray="4 3"/>`;
     }
-  } else if ((o.mode || 'battante') === 'coulissante') {
-    s += `<rect x="${x0}" y="${y0}" width="${w}" height="${h}" fill="${C.fond}" stroke="${col}" stroke-width="4"/>`;
-    s += `<rect x="${x0 + 4}" y="${y0 + 4}" width="${w * 0.55}" height="${h - 8}" fill="none" stroke="${col}" stroke-width="2.5"/>`;
-    s += `<rect x="${x0 + w * 0.45 - 4}" y="${y0 + 4}" width="${w * 0.55}" height="${h - 8}" fill="none" stroke="${col}" stroke-width="2.5"/>`;
-    s += vitre(x0 + 10, w * 0.55 - 12, y0 + 10, 34, o.vitreHaut) + vitre(x0 + w * 0.45 + 2, w * 0.55 - 12, y0 + 10, 34, o.vitreHaut);
-    s += vitre(x0 + 10, w * 0.55 - 12, sol - 44, 34, o.vitreBas) + vitre(x0 + w * 0.45 + 2, w * 0.55 - 12, sol - 44, 34, o.vitreBas);
-    const g = o.coulisse !== 'droite';
-    const ym = (y0 + sol) / 2;
-    s += `<line x1="${g ? x0 + w - 12 : x0 + 12}" y1="${ym}" x2="${g ? x0 + 14 : x0 + w - 14}" y2="${ym}" stroke="${col}" stroke-width="3"/>`;
-    s += `<polygon points="${g ? x0 + 8 : x0 + w - 8},${ym} ${g ? x0 + 20 : x0 + w - 20},${ym - 6} ${g ? x0 + 20 : x0 + w - 20},${ym + 6}" fill="${col}"/>`;
-  } else {
-    s += `<rect x="${x0}" y="${y0}" width="${w}" height="${h}" fill="${C.fond}" stroke="${col}" stroke-width="4"/>`;
-    s += vitre(x0 + 9, w - 18, y0 + 10, 36, o.vitreHaut) + vitre(x0 + 9, w - 18, sol - 46, 36, o.vitreBas);
-    const gch = o.charniere !== 'droite';
-    s += `<circle cx="${gch ? x0 + w - 14 : x0 + 14}" cy="${y0 + h / 2}" r="4" fill="${col}"/>`;
+    return s;
   }
-  const guideH = (x1, x2, y) => `<line x1="${x1}" y1="${y}" x2="${x2}" y2="${y}" stroke="${ROUGE}" stroke-dasharray="3 3"/>`;
-  const guideV = (x, y1, y2) => `<line x1="${x}" y1="${y1}" x2="${x}" y2="${y2}" stroke="${ROUGE}" stroke-dasharray="3 3"/>`;
-  if (mesure === 'largeur') {
-    const y = yb + 17;
-    s += guideV(x0, yb, y + 3) + guideV(x0 + w, yb, y + 3) + fleche(x0, y, x0 + w, y) + texteRouge(x0 + w / 2, y + 22, valeur(o.largeur));
-  } else if (mesure === 'hauteur') {
-    s += guideH(x0 + w, 222, y0) + guideH(x0 + w, 222, yb) + fleche(222, y0, 222, yb) + texteRouge(232, (y0 + yb) / 2 + 5, valeur(o.hauteur), 'start');
-  } else if (mesure === 'allege') {
-    s += guideH(66, x0, yb) + guideH(66, x0, sol) + fleche(72, yb, 72, sol) + texteRouge(64, (yb + sol) / 2 + 5, valeur(o.allege), 'end');
-  } else if (mesure === 'distance') {
-    const y = y0 - 19;
-    s += `<line x1="15" y1="15" x2="15" y2="${sol}" stroke="${ROUGE}" stroke-width="2" stroke-dasharray="5 4"/>`;
-    s += guideV(x0, y - 3, y0) + fleche(15, y, x0, y) + texteRouge((15 + x0) / 2, y - 8, valeur(dist(o)));
-    s += `<text x="20" y="${sol + 20}" fill="${C.doux}" font-size="12" ${FONT}>coin gauche</text>`;
+  // porte
+  if ((o.mode || 'battante') === 'coulissante') {
+    const lw = w * 0.55;
+    s += `<rect x="${r(x0 + g * 0.6)}" y="${r(yTop + g * 0.6)}" width="${r(lw)}" height="${r(h - g * 1.2)}" fill="none" stroke="${col}" stroke-width="2.5"/>`;
+    s += `<rect x="${r(x0 + w - lw - g * 0.6)}" y="${r(yTop + g * 0.6)}" width="${r(lw)}" height="${r(h - g * 1.2)}" fill="none" stroke="${col}" stroke-width="2.5"/>`;
+    const ph = h * 0.28;
+    for (const x of [x0 + g * 1.6, x0 + w - lw + g * 0.4]) {
+      s += vitre(x, lw - g * 2, yTop + g * 1.6, ph, o.vitreHaut) + vitre(x, lw - g * 2, yBot - g * 1.6 - ph, ph, o.vitreBas);
+    }
+    const gch = o.coulisse !== 'droite';
+    const ym = (yTop + yBot) / 2, a = 12 * k;
+    const tip = gch ? x0 + g + a * 0.2 : x0 + w - g - a * 0.2, tail = gch ? x0 + w - g * 2 : x0 + g * 2;
+    s += `<line x1="${r(tail)}" y1="${r(ym)}" x2="${r(tip)}" y2="${r(ym)}" stroke="${col}" stroke-width="3"/>`;
+    s += `<polygon points="${r(tip - (gch ? a * 0.5 : -a * 0.5))},${r(ym)} ${r(tip + (gch ? a : -a))},${r(ym - a * 0.5)} ${r(tip + (gch ? a : -a))},${r(ym + a * 0.5)}" fill="${col}"/>`;
+    return s;
   }
-  return enveloppe('0 0 300 222', s, "Ouverture vue de l'intérieur");
+  const ph = h * 0.28;
+  s += vitre(x0 + g * 1.6, w - g * 3.2, yTop + g * 1.6, ph, o.vitreHaut) + vitre(x0 + g * 1.6, w - g * 3.2, yBot - g * 1.6 - ph, ph, o.vitreBas);
+  const gch = o.charniere !== 'droite';
+  s += `<circle cx="${r(gch ? x0 + w - g * 2.2 : x0 + g * 2.2)}" cy="${r(yTop + h / 2)}" r="${r(Math.max(2.5, w * 0.035))}" fill="${col}"/>`;
+  return s;
 }
-export const porteFace = (mesure, p) => ouvFace(mesure, { type: 'porte', mode: 'battante', ...p });
+
+/**
+ * Mur vu de face, de l'intérieur, à l'échelle : 250 cm de haut, longueur réelle.
+ * ouvs : ouvertures déjà relevées sur ce mur ; courant : celle en cours (dimensions provisoires tant que non mesurées) ;
+ * mesure : largeur | hauteur | allege | distance | null (flèche rouge de la valeur en cours).
+ */
+export function murFace({ longueur, ouvs = [], courant = null, mesure = null }) {
+  const dc = courant ? dimsOuv(courant) : null;
+  const dCur = courant && courant.distanceCoinGauche != null ? courant.distanceCoinGauche : null;
+  const L = longueur > 0 ? longueur : Math.max(350, (dCur ?? 0) + (dc ? dc.w : 0) + 120);
+  const m = 0.14 * Math.max(L, HMUR);
+  const W = L + 2 * m;
+  const k = W / 300;
+  const top = -34 * k, bot = HMUR + 46 * k;
+  const R = (n) => r(n);
+  let s = `<style>line,rect,path,polyline,polygon,circle,text{vector-effect:non-scaling-stroke}</style>`;
+  s += `<defs><pattern id="hachM" width="${R(8 * k)}" height="${R(8 * k)}" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="${R(8 * k)}" stroke="${C.doux}" stroke-width="${R(k)}" opacity=".5" style="vector-effect:none"/></pattern></defs>`;
+  s += `<rect x="0" y="0" width="${R(L)}" height="${HMUR}" fill="url(#hachM)" stroke="${C.mur}" stroke-width="2"/>`;
+  s += `<line x1="${R(-m * 0.7)}" y1="${HMUR}" x2="${R(L + m * 0.7)}" y2="${HMUR}" stroke="${C.mur}" stroke-width="3" stroke-linecap="round"/>`;
+  // Hauteur de base du mur.
+  s += `<line x1="${R(L + m * 0.3)}" y1="0" x2="${R(L + m * 0.3)}" y2="${HMUR}" stroke="${C.doux}" stroke-width="1" stroke-dasharray="3 3"/>`;
+  s += `<text x="${R(L + m * 0.3 + 2 * k)}" y="${R(HMUR / 2)}" fill="${C.doux}" font-size="${R(10 * k)}" text-anchor="start" ${FONT}>${HMUR}</text>`;
+  // Ouvertures déjà relevées.
+  for (const o of ouvs) {
+    const d = dimsOuv(o);
+    const yBot = HMUR - d.allege, yTop = yBot - d.h;
+    s += symbole(o, o.distanceCoinGauche, d.w, yTop, yBot, k);
+  }
+  // Ouverture en cours.
+  if (courant) {
+    const x0 = dCur != null ? dCur : (L - dc.w) / 2;
+    const yBot = HMUR - dc.allege, yTop = yBot - dc.h;
+    s += symbole(courant, x0, dc.w, yTop, yBot, k);
+    const guideH = (xa, xb, y) => `<line x1="${R(xa)}" y1="${R(y)}" x2="${R(xb)}" y2="${R(y)}" stroke="${ROUGE}" stroke-dasharray="3 3"/>`;
+    const guideV = (x, ya, yb) => `<line x1="${R(x)}" y1="${R(ya)}" x2="${R(x)}" y2="${R(yb)}" stroke="${ROUGE}" stroke-dasharray="3 3"/>`;
+    const tx = (x, y, t, anc = 'middle') => texteRouge(x, y, t, anc, R(16 * k));
+    const fl = (x1, y1, x2, y2) => fleche(x1, y1, x2, y2, 3, R(11 * k));
+    if (mesure === 'largeur') {
+      const y = yBot + 15 * k;
+      s += guideV(x0, yBot, y + 4 * k) + guideV(x0 + dc.w, yBot, y + 4 * k) + fl(x0, y, x0 + dc.w, y) + tx(x0 + dc.w / 2, y + 23 * k, valeur(courant.largeur));
+    } else if (mesure === 'hauteur') {
+      let xa = x0 + dc.w + 14 * k, anc = 'start', bord = x0 + dc.w;
+      if (xa + 60 * k > L + m) { xa = x0 - 14 * k; anc = 'end'; bord = x0; }
+      s += guideH(bord, xa + (anc === 'start' ? 4 * k : -4 * k), yTop) + guideH(bord, xa + (anc === 'start' ? 4 * k : -4 * k), yBot) + fl(xa, yTop, xa, yBot);
+      s += tx(xa + (anc === 'start' ? 9 * k : -9 * k), (yTop + yBot) / 2 + 5 * k, valeur(courant.hauteur), anc);
+    } else if (mesure === 'allege') {
+      let xa = x0 - 14 * k, anc = 'end', bord = x0;
+      if (xa - 60 * k < -m) { xa = x0 + dc.w + 14 * k; anc = 'start'; bord = x0 + dc.w; }
+      s += guideH(bord, xa + (anc === 'start' ? 4 * k : -4 * k), yBot) + guideH(bord, xa + (anc === 'start' ? 4 * k : -4 * k), HMUR) + fl(xa, yBot, xa, HMUR);
+      s += tx(xa + (anc === 'start' ? 9 * k : -9 * k), (yBot + HMUR) / 2 + 5 * k, valeur(courant.allege), anc);
+    } else if (mesure === 'distance') {
+      const y = yTop - 14 * k;
+      s += `<line x1="0" y1="0" x2="0" y2="${HMUR}" stroke="${ROUGE}" stroke-width="2" stroke-dasharray="5 4"/>`;
+      s += guideV(x0, y - 4 * k, yTop) + fl(0, y, x0, y) + tx(x0 / 2, y - 9 * k, valeur(courant.distanceCoinGauche));
+      s += `<text x="${R(2 * k)}" y="${R(HMUR + 18 * k)}" fill="${C.doux}" font-size="${R(12 * k)}" ${FONT}>coin gauche</text>`;
+    }
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${R(-m)} ${R(top)} ${R(W)} ${R(bot - top)}" role="img" aria-label="Mur vu de l'intérieur">${s}</svg>`;
+}
+
+/** Compatibilité : mur du contexte + ouverture en cours. */
+export function ouvFace(mesure, o, ctx = {}) {
+  return murFace({ longueur: ctx.longueur, ouvs: ctx.ouvs || [], courant: o, mesure });
+}
+export const porteFace = (mesure, p, ctx = {}) => ouvFace(mesure, { type: 'porte', mode: 'battante', ...p }, ctx);
 
 /** Mur vide (aucune ouverture encore choisie). */
 export function murVide() {
