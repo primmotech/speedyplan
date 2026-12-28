@@ -1,13 +1,19 @@
 // Dessin du plan en SVG (texte pur, réutilisé à l'écran et pour l'export).
-import { analyser, nomCardinal, orientationFacade } from './geometry.js';
+//
+// Vue du plan = vue de celui qui est DANS le bâtiment, face au mur de la porte :
+// le mur d'entrée est en haut, le coin gauche (départ) en haut à gauche, la pièce
+// est en dessous et on tourne dans le sens des aiguilles d'une montre.
+// (Le modèle de geometry.js est le même, simplement tracé sans retournement.)
+import { analyser, sommets, nomCardinal, orientationFacade } from './geometry.js';
 
 const D2R = Math.PI / 180;
-const SOMBRE = { fond: 'none', mur: '#4cc2ff', remplissage: 'rgba(76,194,255,.10)', texte: '#e6edf3', doux: '#8b9bab', porte: '#f0b429', erreur: '#ff6b6b' };
-const CLAIR = { fond: '#ffffff', mur: '#111111', remplissage: 'rgba(0,0,0,.05)', texte: '#111111', doux: '#555555', porte: '#b36b00', erreur: '#c62828' };
+const SOMBRE = { fond: 'none', mur: '#4cc2ff', remplissage: 'rgba(76,194,255,.10)', texte: '#e6edf3', doux: '#8b9bab', porte: '#f0b429', erreur: '#ff6b6b', ok: '#3fb97f' };
+const CLAIR = { fond: '#ffffff', mur: '#111111', remplissage: 'rgba(0,0,0,.05)', texte: '#111111', doux: '#555555', porte: '#b36b00', erreur: '#c62828', ok: '#2e7d32' };
 
 export const fmt = (n) => Number((+n).toFixed(1)).toLocaleString('fr-FR');
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const r = (n) => Math.round(n * 100) / 100;
+const FONT = 'font-family="system-ui,sans-serif"';
 
 /** Lignes de légende (adresse, orientation, seuil, porte) pour l'export. */
 export function legende(etat) {
@@ -30,81 +36,107 @@ export function legende(etat) {
   return lignes;
 }
 
+/**
+ * opt.clair      : fond blanc (export)
+ * opt.legende    : lignes de texte sous le dessin
+ * opt.apercu     : {longueur} du mur en cours de saisie, dessiné en pointillé
+ * opt.fermeture  : murs proposés par la fermeture automatique, dessinés en fantôme
+ */
 export function planSVG(etat, opt = {}) {
   const c = opt.clair ? CLAIR : SOMBRE;
   const murs = etat.piece.murs;
   const ferme = etat.piece.ferme;
   const porte = etat.entree.porte;
   const d = porte.distanceCoinGauche, w = porte.largeur;
-  const avecPorte = murs.length > 0 && w > 0 && d != null;
+  const avecPorte = w > 0 && d != null && d >= 0;
+  const ap = !ferme && opt.apercu && opt.apercu.longueur > 0 ? opt.apercu : null;
+  const fant = !ferme && !ap && opt.fermeture ? opt.fermeture : null;
+  const n = murs.length;
 
-  if (murs.length === 0) {
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 120"><text x="150" y="64" fill="${c.doux}" font-size="13" text-anchor="middle" font-family="system-ui,sans-serif">Le plan apparaît dès le premier mur</text></svg>`;
+  if (!n && !ap && !avecPorte) {
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 120"><text x="150" y="64" fill="${c.doux}" font-size="13" text-anchor="middle" ${FONT}>Le dessin se construit au fil des mesures</text></svg>`;
   }
 
   const a = analyser(murs, ferme);
   const pts = a.pts;
-  const n = murs.length;
 
-  // Emprise du dessin (y du plan vers le haut ; converti en y SVG = -y).
-  const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+  // Segments provisoires (pointillés) : mur en cours, ou mur d'entrée supposé.
+  const prov = []; // {p, q, texte}
+  if (!ferme) {
+    const dep = pts[n];
+    if (ap) {
+      const h = a.cap * D2R;
+      prov.push({ p: dep, q: { x: dep.x + ap.longueur * Math.cos(h), y: dep.y + ap.longueur * Math.sin(h) }, texte: fmt(ap.longueur) });
+    } else if (n === 0 && avecPorte) {
+      prov.push({ p: { x: 0, y: 0 }, q: { x: d + w + Math.max(d, 40), y: 0 }, texte: null });
+    }
+  }
+  let fantPts = null;
+  if (fant) fantPts = sommets([...murs, ...fant]).pts.slice(n);
+
+  // Emprise du dessin.
+  const tous = [...pts, ...prov.flatMap((s) => [s.p, s.q]), ...(fantPts || [])];
+  const xs = tous.map((p) => p.x), ys = tous.map((p) => p.y);
   if (avecPorte) { xs.push(d, d + w); ys.push(-w, w); }
   let minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
   const taille = Math.max(maxX - minX, maxY - minY, 100);
   const police = taille / 28;
   const marge = police * 3.4;
   minX -= marge; maxX += marge; minY -= marge; maxY += marge;
-  // Place pour la flèche du nord (en haut à droite).
   const R = taille * 0.07;
   const avecNord = etat.azimut != null;
   if (avecNord) maxX += R * 1.2;
   const lignesLeg = opt.legende || [];
   const hLeg = lignesLeg.length ? police * 1.5 * lignesLeg.length + police : 0;
 
-  const largeur = maxX - minX, hauteur = maxY - minY;
-  const vbX = minX, vbY = -maxY, vbW = largeur, vbH = hauteur + hLeg;
+  const vbX = minX, vbY = minY, vbW = maxX - minX, hauteur = maxY - minY, vbH = hauteur + hLeg;
   const trait = taille / 160;
-
-  const P = (p) => `${r(p.x)},${r(-p.y)}`;
+  const P = (p) => `${r(p.x)},${r(p.y)}`;
   let svg = '';
 
-  // Fond + pièce.
-  const contour = a.contour;
-  const chemin = contour.map((p, i) => (i ? 'L' : 'M') + P(p)).join(' ') + (ferme ? ' Z' : '');
-  svg += `<path d="${chemin}" fill="${ferme ? c.remplissage : 'none'}" stroke="${c.mur}" stroke-width="${r(trait)}" stroke-linejoin="round" stroke-linecap="round"/>`;
+  // Contour réel.
+  const chemin = a.contour.map((p, i) => (i ? 'L' : 'M') + P(p)).join(' ') + (ferme ? ' Z' : '');
+  if (n) svg += `<path d="${chemin}" fill="${ferme ? c.remplissage : 'none'}" stroke="${c.mur}" stroke-width="${r(trait)}" stroke-linejoin="round" stroke-linecap="round"/>`;
 
   // Écart de fermeture.
   if (ferme && a.ecart > 0.5) {
-    svg += `<line x1="${r(pts[n].x)}" y1="${r(-pts[n].y)}" x2="0" y2="0" stroke="${c.erreur}" stroke-width="${r(trait * 1.4)}" stroke-dasharray="${r(trait * 3)} ${r(trait * 2)}"/>`;
-    svg += `<circle cx="${r(pts[n].x)}" cy="${r(-pts[n].y)}" r="${r(trait * 2.5)}" fill="${c.erreur}"/>`;
+    svg += `<line x1="${r(pts[n].x)}" y1="${r(pts[n].y)}" x2="0" y2="0" stroke="${c.erreur}" stroke-width="${r(trait * 1.4)}" stroke-dasharray="${r(trait * 3)} ${r(trait * 2)}"/>`;
+    svg += `<circle cx="${r(pts[n].x)}" cy="${r(pts[n].y)}" r="${r(trait * 2.5)}" fill="${c.erreur}"/>`;
   }
 
-  // Porte sur le mur 1 (de gauche à droite, pièce du côté y > 0).
+  // Mur en cours / mur d'entrée supposé (pointillés).
+  const pointille = `${r(trait * 3)} ${r(trait * 2)}`;
+  for (const s of prov) {
+    svg += `<line x1="${r(s.p.x)}" y1="${r(s.p.y)}" x2="${r(s.q.x)}" y2="${r(s.q.y)}" stroke="${c.mur}" stroke-width="${r(trait)}" stroke-dasharray="${pointille}" stroke-linecap="round" opacity=".85"/>`;
+    if (s.texte) svg += etiquette(s.p, s.q, s.texte, police, c.texte, 700, true);
+  }
+
+  // Fermeture proposée (fantôme).
+  if (fantPts) {
+    svg += `<polyline points="${fantPts.map(P).join(' ')}" fill="none" stroke="${c.ok}" stroke-width="${r(trait)}" stroke-dasharray="${pointille}" stroke-linecap="round" opacity=".9"/>`;
+    fant.forEach((m, i) => { svg += etiquette(fantPts[i], fantPts[i + 1], fmt(m.longueur), police, c.ok, 600, true); });
+  }
+
+  // Porte sur le mur d'entrée (en haut, de gauche à droite ; la pièce est en dessous).
   if (avecPorte) {
     const xg = d, xd = d + w;
     svg += `<line x1="${r(xg)}" y1="0" x2="${r(xd)}" y2="0" stroke="${c.porte}" stroke-width="${r(trait * 3)}" stroke-linecap="butt"/>`;
     const interieur = porte.ouverture !== 'exterieur';
     const gauche = porte.charniere !== 'droite';
-    const sens = interieur ? -1 : 1; // y SVG : négatif = vers la pièce
+    const sens = interieur ? 1 : -1; // y SVG : positif = vers la pièce (vers le bas)
     const charn = gauche ? xg : xd;
     const libre = gauche ? xd : xg;
-    const sweep = (gauche ? 0 : 1) ^ (interieur ? 0 : 1);
+    const sweep = (gauche ? 1 : 0) ^ (interieur ? 0 : 1);
     svg += `<path d="M${r(libre)},0 A${r(w)},${r(w)} 0 0 ${sweep} ${r(charn)},${r(sens * w)} L${r(charn)},0" fill="none" stroke="${c.porte}" stroke-width="${r(trait * 0.8)}" stroke-dasharray="${r(trait * 2)} ${r(trait * 1.5)}"/>`;
     svg += `<line x1="${r(charn)}" y1="0" x2="${r(charn)}" y2="${r(sens * w)}" stroke="${c.porte}" stroke-width="${r(trait * 1.2)}"/>`;
-    if (d > 0) svg += cote(0, xg, `${fmt(d)}`, police * 0.85, c.porte, police * 2.3);
+    if (d > 0) svg += cote(0, xg, fmt(d), police * 0.85, c.porte, -police * 2.5);
   }
 
   // Cotes extérieures des murs et angles intérieurs.
   let cap = 0;
   for (let i = 0; i < n; i++) {
     const p = pts[i], q = pts[i + 1];
-    const L = Math.hypot(q.x - p.x, q.y - p.y);
-    if (L > 0.01) {
-      const nx = (q.y - p.y) / L, ny = -(q.x - p.x) / L; // normale vers l'extérieur (sens anti-horaire)
-      const mx = (p.x + q.x) / 2 + nx * police * 1.15, my = (p.y + q.y) / 2 + ny * police * 1.15;
-      svg += `<text x="${r(mx)}" y="${r(-my)}" fill="${c.texte}" font-size="${r(police)}" text-anchor="middle" dominant-baseline="middle" font-family="system-ui,sans-serif" font-weight="600">${fmt(murs[i].longueur)}</text>`;
-    }
-    // angle au sommet de fin du mur i
+    if (Math.hypot(q.x - p.x, q.y - p.y) > 0.01) svg += etiquette(p, q, fmt(murs[i].longueur), police, c.texte, 600, false);
     const dernierFerme = ferme && i === n - 1;
     const V = dernierFerme ? pts[0] : q;
     const arriere = Math.atan2(p.y - q.y, p.x - q.x);
@@ -115,37 +147,47 @@ export function planSVG(etat, opt = {}) {
     if (lb < 1e-6) { bx = -Math.sin(avant); by = Math.cos(avant); } else { bx /= lb; by /= lb; }
     if (murs[i].angle > 180) { bx = -bx; by = -by; }
     const ax = V.x + bx * police * 2.1, ay = V.y + by * police * 2.1;
-    svg += `<text x="${r(ax)}" y="${r(-ay)}" fill="${c.doux}" font-size="${r(police * 0.9)}" text-anchor="middle" dominant-baseline="middle" font-family="system-ui,sans-serif">${fmt(murs[i].angle)}°</text>`;
+    svg += `<text x="${r(ax)}" y="${r(ay)}" fill="${c.doux}" font-size="${r(police * 0.9)}" text-anchor="middle" dominant-baseline="middle" ${FONT}>${fmt(murs[i].angle)}°</text>`;
   }
 
-  // Sommet de départ (coin gauche).
-  svg += `<circle cx="0" cy="0" r="${r(trait * 2.2)}" fill="${c.mur}"/>`;
-  svg += `<text x="${r(-police * 1.3)}" y="${r(police * 1.6)}" fill="${c.doux}" font-size="${r(police * 0.75)}" text-anchor="middle" font-family="system-ui,sans-serif">départ</text>`;
+  // Coin de départ : le coin gauche.
+  svg += `<circle cx="0" cy="0" r="${r(trait * 2.4)}" fill="${c.mur}"/>`;
+  svg += `<text x="${r(-police * 0.4)}" y="${r(-police * 1.1)}" fill="${c.doux}" font-size="${r(police * 0.75)}" text-anchor="end" ${FONT}>départ</text>`;
 
-  // Flèche du nord.
+  // Flèche du nord (vecteur du nord dans ce dessin = (sin α, cos α), α = direction visée vers la porte).
   if (avecNord) {
     const al = etat.azimut * D2R;
-    const vx = -Math.sin(al), vy = -Math.cos(al); // coordonnées SVG
+    const vx = Math.sin(al), vy = Math.cos(al);
     const cx = maxX - R * 1.4, cy = vbY + R * 1.7;
     const tx = cx + vx * R, ty = cy + vy * R;
     const bx = cx - vx * R * 0.6, by = cy - vy * R * 0.6;
     const px = -vy, py = vx;
     svg += `<line x1="${r(bx)}" y1="${r(by)}" x2="${r(tx)}" y2="${r(ty)}" stroke="${c.texte}" stroke-width="${r(trait * 1.3)}"/>`;
     svg += `<polygon points="${r(tx)},${r(ty)} ${r(tx - vx * R * 0.35 + px * R * 0.18)},${r(ty - vy * R * 0.35 + py * R * 0.18)} ${r(tx - vx * R * 0.35 - px * R * 0.18)},${r(ty - vy * R * 0.35 - py * R * 0.18)}" fill="${c.texte}"/>`;
-    svg += `<text x="${r(tx + vx * police * 0.9)}" y="${r(ty + vy * police * 0.9)}" fill="${c.texte}" font-size="${r(police * 0.9)}" font-weight="700" text-anchor="middle" dominant-baseline="middle" font-family="system-ui,sans-serif">N</text>`;
+    svg += `<text x="${r(tx + vx * police * 0.9)}" y="${r(ty + vy * police * 0.9)}" fill="${c.texte}" font-size="${r(police * 0.9)}" font-weight="700" text-anchor="middle" dominant-baseline="middle" ${FONT}>N</text>`;
   }
 
   // Légende (export).
   lignesLeg.forEach((l, i) => {
-    svg += `<text x="${r(vbX + police)}" y="${r(vbY + hauteur + police * 1.5 * (i + 1))}" fill="${c.texte}" font-size="${r(police * 0.95)}" font-family="system-ui,sans-serif">${esc(l)}</text>`;
+    svg += `<text x="${r(vbX + police)}" y="${r(vbY + hauteur + police * 1.5 * (i + 1))}" fill="${c.texte}" font-size="${r(police * 0.95)}" ${FONT}>${esc(l)}</text>`;
   });
 
   const fond = c.fond === 'none' ? '' : `<rect x="${r(vbX)}" y="${r(vbY)}" width="${r(vbW)}" height="${r(vbH)}" fill="${c.fond}"/>`;
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${r(vbX)} ${r(vbY)} ${r(vbW)} ${r(vbH)}" width="${r(vbW)}" height="${r(vbH)}">${fond}${svg}</svg>`;
 }
 
-// Petite cote le long du mur 1 (distance coin gauche → porte), sous le mur.
+// Cote d'un mur, du côté extérieur (à droite du sens de marche… donc à gauche en sens horaire).
+// Dans le modèle, l'extérieur est à droite du sens de parcours (x,y) → normale (dy, -dx).
+function etiquette(p, q, texte, police, couleur, graisse, _prov) {
+  const L = Math.hypot(q.x - p.x, q.y - p.y);
+  if (L < 0.01) return '';
+  const nx = (q.y - p.y) / L, ny = -(q.x - p.x) / L;
+  const mx = (p.x + q.x) / 2 + nx * police * 1.15, my = (p.y + q.y) / 2 + ny * police * 1.15;
+  return `<text x="${r(mx)}" y="${r(my)}" fill="${couleur}" font-size="${r(police)}" text-anchor="middle" dominant-baseline="middle" ${FONT} font-weight="${graisse}">${texte}</text>`;
+}
+
+// Petite cote le long du mur d'entrée (distance coin gauche → porte).
 function cote(x1, x2, texte, taille, couleur, decal) {
   return `<line x1="${r(x1)}" y1="${r(decal)}" x2="${r(x2)}" y2="${r(decal)}" stroke="${couleur}" stroke-width="${r(taille / 12)}"/>`
-    + `<text x="${r((x1 + x2) / 2)}" y="${r(decal + taille * 1.2)}" fill="${couleur}" font-size="${r(taille)}" text-anchor="middle" font-family="system-ui,sans-serif">${texte}</text>`;
+    + `<text x="${r((x1 + x2) / 2)}" y="${r(decal - taille * 0.6)}" fill="${couleur}" font-size="${r(taille)}" text-anchor="middle" ${FONT}>${texte}</text>`;
 }

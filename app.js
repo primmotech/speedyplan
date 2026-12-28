@@ -221,7 +221,8 @@ function etapeSeuil() {
 function etapePorte() {
   app.innerHTML = `
     <h2>Porte d'entrée</h2>
-    <p class="aide">Vous venez de franchir la porte. Mesurez le mur d'entrée et la porte.</p>
+    <p class="aide">Vous êtes à l'intérieur, face à la porte par laquelle vous venez d'entrer. Mesurez le mur d'entrée et la porte.</p>
+    <div class="plan" id="plan"></div>
     <div class="carte grille">
       ${champ('Épaisseur du mur (cm)', 'entree.epaisseurMur', 'num')}
       ${champ('Largeur de la porte (cm)', 'entree.porte.largeur', 'num')}
@@ -241,7 +242,7 @@ function etapePorte() {
         </div>
       </div>
       <div class="plein">
-        <label>Charnières (vues de l'intérieur, face à la pièce)</label>
+        <label>Charnières (vues de l'intérieur, en regardant la porte)</label>
         <div class="choix">
           <button type="button" data-k="entree.porte.charniere" data-v="gauche">À gauche</button>
           <button type="button" data-k="entree.porte.charniere" data-v="droite">À droite</button>
@@ -250,9 +251,11 @@ function etapePorte() {
     </div>
     <div class="carte">
       ${champ('Du coin gauche du mur au bord gauche de la porte (cm)', 'entree.porte.distanceCoinGauche', 'num plein')}
-      <p class="aide" style="margin:8px 0 0">« Gauche » : vous êtes dans l'embrasure, face à la pièce, le mur d'entrée derrière vous.</p>
+      <p class="aide" style="margin:8px 0 0">Le coin gauche est celui que vous avez à votre main gauche, à l'intérieur, en regardant la porte. C'est aussi le coin où vous finirez la mesure.</p>
     </div>`;
-  lier(app);
+  const majPlan = () => { $('#plan').innerHTML = planSVG(etat); };
+  lier(app, majPlan);
+  majPlan();
 }
 
 // ---------- 5. Murs ----------
@@ -261,7 +264,7 @@ function etapeMurs() {
     <div class="plan" id="plan"></div>
     <div class="carte">
       <h2>Contour intérieur</h2>
-      <p class="aide">Placez-vous dans l'embrasure, face à la pièce. Mesurez le mur d'entrée à partir du coin gauche, puis tournez dans le sens inverse des aiguilles d'une montre.</p>
+      <p class="aide">Face au mur de la porte, partez du coin gauche et mesurez le mur d'entrée, puis tournez dans le sens des aiguilles d'une montre. Le dernier mur revient au coin gauche.</p>
       <div class="entete-mur"><span></span><span>Longueur (cm)</span><span>Angle avec le suivant (°)</span><span></span></div>
       <div id="lignes"></div>
       <div id="ajout">
@@ -300,6 +303,7 @@ function etapeMurs() {
   majMurs();
 
   const nL = $('#nL'), nA = $('#nA');
+  nL.addEventListener('input', majMurs);
   nL.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); nA.focus(); nA.select(); } });
   nA.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); ajouter(false); } });
   $('#bSuiv').addEventListener('click', () => ajouter(false));
@@ -365,7 +369,9 @@ function rendreLignes() {
 
 function majMurs() {
   const { murs, ferme } = etat.piece;
-  $('#plan').innerHTML = planSVG(etat);
+  const apercu = $('#nL') ? { longueur: nombre($('#nL').value) } : null;
+  const sugg0 = !ferme && murs.length >= 2 ? fermetureAuto(murs, etat.piece.angleA ?? 90) : null;
+  $('#plan').innerHTML = planSVG(etat, { apercu, fermeture: sugg0 ? sugg0.murs : null });
 
   // Fermeture automatique proposée dès 2 murs.
   const sugg = $('#sugg');

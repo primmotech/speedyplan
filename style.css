@@ -79,3 +79,5 @@ input:focus, select:focus { outline: 2px solid var(--accent); border-color: var(
 .resume { font-size: 14px; color: var(--doux); }
 .resume b { color: var(--texte); }
 [hidden]{display:none!important}
+#app > .plan { position: sticky; top: 78px; z-index: 4; background: var(--bg); }
+#app > .plan svg { max-height: 34vh; }
