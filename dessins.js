@@ -344,3 +344,21 @@ export function boussole(azimut) {
   if (azimut == null) s += texteRouge(px + 12, 185, '? °', 'start', 18);
   return enveloppe('0 0 300 262', s, 'Direction visée vers la porte');
 }
+
+/** Coupe verticale au passage d'une porte entre deux pièces : la flèche rouge est la marche (montante ou descendante). */
+export function seuilPassage(h, nomAvant = 'pièce précédente') {
+  const v = Number.isFinite(h) ? h : 0;
+  const dec = Math.max(-55, Math.min(55, v * 2.2)); // décalage dessiné, borné ; la vraie valeur est écrite
+  const yA = 125, yB = 125 - dec;
+  const haut = Math.min(yA, yB);
+  let s = `<rect x="8" y="${yA}" width="142" height="60" fill="url(#hach)" stroke="${C.mur}" stroke-width="2"/>`;
+  s += `<rect x="150" y="${yB}" width="142" height="${185 - yB}" fill="url(#hach)" stroke="${C.mur}" stroke-width="2"/>`;
+  s += `<rect x="138" y="22" width="24" height="${haut - 22}" fill="url(#hach)" stroke="${C.mur}" stroke-width="2"/>`;
+  s += `<text x="14" y="112" fill="${C.doux}" font-size="12" ${FONT}>${nomAvant}</text><text x="286" y="${yB - 12}" fill="${C.doux}" font-size="12" text-anchor="end" ${FONT}>cette pièce</text>`;
+  s += `<path d="M48,${yA - 30} L118,${yA - 30}" stroke="${C.doux}" stroke-width="2" stroke-dasharray="5 4"/><polygon points="118,${yA - 36} 128,${yA - 30} 118,${yA - 24}" fill="${C.doux}"/>`;
+  if (Math.abs(v) > 0.05) {
+    s += fleche(150, yA, 150, yB, 3, 12);
+    s += texteRouge(v > 0 ? 176 : 124, (yA + yB) / 2 + 5, `${v > 0 ? '+' : '−'}${fmt(Math.abs(v))} cm`, v > 0 ? 'start' : 'end', 15);
+  } else s += texteRouge(150, yA + 28, 'de plain-pied', 'middle', 14);
+  return enveloppe('0 0 300 190', s, 'Marche entre deux pièces');
+}

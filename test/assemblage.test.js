@@ -47,8 +47,9 @@ test('un chevauchement est détecté et une correction proposée', () => {
 test('l\'ouverture reliée n\'est plus proposée', () => {
   const sl = salles(etatDeux());
   const l = ouvertureLibres(sl);
-  assert.equal(l.length, 1);
-  assert.equal(l[0].libre, false);
+  const porte = l.find((x) => x.ref === 0);
+  assert.equal(porte.libre, false);
+  assert.equal(l.find((x) => x.ref === 'entree').libre, true); // la porte d'entrée reste proposée (terrasse)
 });
 
 test('porte vue de l\'autre côté : charnière et sens inversés', () => {
@@ -88,4 +89,17 @@ test('les murs presque alignés sont alignés, les écarts plus grands signalés
   const r2 = aligner(salles(e2), 1);
   assert.equal(r2.applique, undefined);
   assert.ok(r2.alertes.some((m) => Math.abs(Math.abs(m.d) - 5) < 0.05));
+});
+
+test("une terrasse se relie à la porte d'entrée, de l'autre côté du mur 1", () => {
+  const e = etatDeux();
+  e.lien = { de: 0, ouv: 'entree', decalage: { along: 0, normal: 0 } };
+  e.entree = entreeDepuis({ ...e.pieces[0].entree.porte, type: 'porte' }, 20);
+  e.entree.porte.distanceCoinGauche = 50;
+  const sl = salles(e);
+  const poly = polygones(sl, poses(sl));
+  const ys = poly[1].map((p) => p.y);
+  assert.ok(Math.max(...ys) <= -19.9, 'la pièce est au nord du mur 1, hors de la pièce 1');
+  assert.equal(chevauchements(sl).length, 0);
+  assert.equal(ouvertureLibres(sl).find((x) => x.ref === 'entree').libre, false);
 });

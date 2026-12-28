@@ -3,8 +3,8 @@ import {
 } from './geometry.js';
 import { planSVG, seuilSVG, legende, fmt } from './plan.js';
 import { construireTout, dessiner } from './vue3d.js';
-import { salles, poses, nomSalle, rotationDeg, aligner, chevauchements, corriger, ouvertureLibres, entreeDepuis, texteDecalage, planEnsembleSVG } from './assemblage.js';
-import { porteFace, murEpaisseur, porteOuverture, boussole, ouvFace, murFace, ouvertureHaut, murVide, murOuvertures, pictogramme } from './dessins.js';
+import { salles, poses, nomSalle, ouvertureDe, rotationDeg, aligner, chevauchements, corriger, ouvertureLibres, entreeDepuis, texteDecalage, planEnsembleSVG } from './assemblage.js';
+import { porteFace, murEpaisseur, porteOuverture, boussole, ouvFace, seuilPassage, murFace, ouvertureHaut, murVide, murOuvertures, pictogramme } from './dessins.js';
 
 const CLE = 'speedyplan.v2';
 
@@ -30,10 +30,10 @@ const neuf = () => ({
   lien: null, // pièce en cours : { de: pièce d'origine, ouv: indice de l'ouverture partagée, decalage:{along,normal} } ; null pour la première
 });
 
-function charger() {
+/** Fiche valide à partir de données lues (stockage ou fichier) ; null si elles n'y ressemblent pas. */
+function depuis(s) {
   try {
-    const s = JSON.parse(localStorage.getItem(CLE));
-    if (s && s.piece && s.entree) {
+    if (s && typeof s === 'object' && s.piece && Array.isArray(s.piece.murs) && s.entree && s.entree.porte) {
       const e = fusion(neuf(), s);
       e.ouvertures = Array.isArray(s.ouvertures) ? s.ouvertures : [];
       e.nbOuv = s.nbOuv && typeof s.nbOuv === 'object' ? s.nbOuv : {};
@@ -42,10 +42,15 @@ function charger() {
       e.pieces = Array.isArray(s.pieces) ? s.pieces : [];
       e.nom = typeof s.nom === 'string' ? s.nom : '';
       e.lien = s.lien && typeof s.lien === 'object' ? s.lien : null;
+      if (e.pieces.some((p) => !p || !p.piece || !Array.isArray(p.piece.murs) || !p.entree)) return null;
       return e;
     }
-  } catch { /* données illisibles : on repart de zéro */ }
-  return neuf();
+  } catch { /* données illisibles */ }
+  return null;
+}
+
+function charger() {
+  try { return depuis(JSON.parse(localStorage.getItem(CLE))) || neuf(); } catch { return neuf(); }
 }
 function fusion(base, src) {
   for (const k of Object.keys(base)) {
@@ -166,6 +171,34 @@ const ETAPES_BASE = [
   { t: 'Murs', f: etapeMurs },
 ];
 
+/** Marche entre la pièce précédente et celle-ci : montante (le sol monte) ou descendante, 0 = de plain-pied. */
+function etapeSeuilPassage() {
+  const L = etat.lien;
+  if (L.sens == null) {
+    // Par la porte d'entrée, vers l'extérieur : le sol est plus bas de la hauteur du seuil de la porte.
+    const dehors = L.ouv === 'entree' && etat.seuil && etat.seuil.hauteur > 0;
+    L.sens = dehors ? 'descendante' : 'montante';
+    L.seuilAbs = dehors ? etat.seuil.hauteur : 0;
+    L.seuil = dehors ? -etat.seuil.hauteur : 0;
+    sauver();
+  }
+  const maj = () => {
+    const a = Math.abs(L.seuilAbs || 0);
+    L.seuilAbs = a;
+    L.seuil = a > 0 ? (L.sens === 'descendante' ? -a : a) : 0;
+    sauver();
+  };
+  const parent = nomSalle(salles(etat)[L.de], L.de);
+  ecranMesure({
+    sansCadre: true,
+    aide: `En passant de « ${esc(parent)} » à cette pièce, y a-t-il une marche ? Montante : le sol de cette pièce est plus haut. Descendante : il est plus bas. 0 : de plain-pied.`,
+    dessin: () => seuilPassage(L.seuil || 0, esc(parent)),
+    corps: `<div class="choix" style="margin-bottom:12px">${bouton('lien.sens', 'montante', 'Marche montante')}${bouton('lien.sens', 'descendante', 'Marche descendante')}</div>
+      <div class="carte">${champ('Hauteur de la marche (cm)', 'lien.seuilAbs', 'num plein')}</div>`,
+    apres: maj,
+  });
+}
+
 /** Nom de la pièce (facultatif) : des suggestions et un champ libre. */
 function etapeNomPiece() {
   const SUGG = ['Salon', 'Cuisine', 'Chambre', 'Salle de bain', 'WC', 'Couloir', 'Hall', 'Bureau', 'Garage', 'Cave', 'Grenier', 'Buanderie'];
@@ -191,6 +224,7 @@ function etapeNomPiece() {
 /** Pièce suivante : la porte d'entrée est l'ouverture partagée, déjà connue ; il reste sa position. */
 const ETAPES_SUITE = () => [
   { t: 'Nom de la pièce', f: etapeNomPiece },
+  { t: 'Marche de passage', f: etapeSeuilPassage },
   { t: 'Position de la porte', f: () => etapePorteMesure('distance', 'Du coin gauche au bord gauche de l\'ouverture (cm)', 'entree.porte.distanceCoinGauche', 'Vous venez de passer l\'ouverture et vous êtes dans la nouvelle pièce, face au mur par lequel vous êtes entré : ce sera le mur 1. Le coin gauche est celui que vous avez à votre main gauche, c\'est aussi le coin où vous finirez la mesure.') },
   ETAPES_BASE.find((e) => e.t === 'Murs'),
 ];
@@ -278,8 +312,10 @@ function etapeAdresse() {
       ${champ('Numéro', 'adresse.numero')}
       ${champ('Boîte', 'adresse.boite')}
     </div>
+    ${BOUTONS_FICHIER}
     <div class="lignes" style="margin-top:24px"><button id="bSuppr" type="button" class="danger">Supprimer la fiche</button></div>`;
   lier(app);
+  lierFichier();
   $('#bSuppr').addEventListener('click', () => {
     if (!confirm('Supprimer cette fiche et tout son contenu ?')) return;
     arreterBoussole();
@@ -441,8 +477,8 @@ function longueurMur1() {
   if (etat.piece.murs[0]) return etat.piece.murs[0].longueur;
   if (etat.lien) {
     const X = salles(etat)[etat.lien.de];
-    const o = X && X.ouvertures[etat.lien.ouv];
-    const m = o && X.piece.murs[o.mur];
+    const ov = X && ouvertureDe(X, etat.lien.ouv);
+    const m = ov && X.piece.murs[ov.mur];
     return m ? m.longueur : null;
   }
   return null;
@@ -535,10 +571,7 @@ function etapeMurs() {
       </div>
     </div>
     <div id="statut" hidden></div>
-    <div class="lignes" id="export" hidden style="margin-bottom:12px">
-      <button id="bSvg" type="button">Télécharger SVG</button>
-      <button id="bPng" type="button" class="sec">Télécharger PNG</button>
-    </div>`;
+`;
 
   lier(app, majMurs);
   rendreLignes();
@@ -562,13 +595,11 @@ function etapeMurs() {
     etat.piece.ferme = true;
     sauver(); rendreLignes(); majMurs();
   });
-  $('#bSvg').addEventListener('click', () => telecharger('svg'));
-  $('#bPng').addEventListener('click', () => telecharger('png'));
   if (etat.lien && !etat.piece.murs.length) {
     // Pièce reliée : le mur 1 est le mur partagé, déjà mesuré depuis l'autre pièce.
     const X = salles(etat)[etat.lien.de];
-    const o = X && X.ouvertures[etat.lien.ouv];
-    const m = o && X.piece.murs[o.mur];
+    const ov = X && ouvertureDe(X, etat.lien.ouv);
+    const m = ov && X.piece.murs[ov.mur];
     if (m && m.longueur > 0) {
       nL.value = String(m.longueur);
       majMurs();
@@ -669,7 +700,6 @@ function majMurs() {
   // Statut de la pièce fermée.
   const st = $('#statut');
   st.hidden = !(ferme && murs.length >= 3);
-  $('#export').hidden = st.hidden;
   if (!st.hidden) {
     const a = analyser(murs, true);
     const okPos = a.ecart <= 0.5, okAng = Math.abs(a.ecartAngle) <= 0.2;
@@ -1177,8 +1207,9 @@ function annulerPiece() {
 
 function demarrerPiece(salle, ref) {
   const X = salles(etat)[salle];
-  const o = X.ouvertures[ref];
-  const e = X.epaisseurs[o.mur] ?? o.epaisseur ?? null;
+  const ov = ouvertureDe(X, ref);
+  const o = ov.o;
+  const e = X.epaisseurs[ov.mur] ?? o.epaisseur ?? X.entree.epaisseurMur ?? null;
   etat.pieces.push({ piece: etat.piece, entree: etat.entree, ouvertures: etat.ouvertures, nbOuv: etat.nbOuv, epaisseurs: etat.epaisseurs, hauteurs: etat.hauteurs, lien: etat.lien, nom: etat.nom });
   etat.piece = { murs: [], ferme: false, angleA: 90 };
   etat.entree = entreeDepuis(o, e);
@@ -1226,7 +1257,7 @@ function etapePieces() {
            <div class="lignes"><button id="bNon" type="button" class="sec">Annuler</button></div>`
         : `<p class="aide">Il n'y a aucune ouverture libre à relier (portes ou ouvertures sans porte, pas déjà reliées). Ajoutez-en une à la pièce concernée avec « Précédent ».</p>
            <div class="lignes"><button id="bNon" type="button" class="sec">Retour</button></div>`;
-      $('#bGo') && $('#bGo').addEventListener('click', () => { const [a, b] = ouvChoisie.split(':').map(Number); demarrerPiece(a, b); });
+      $('#bGo') && $('#bGo').addEventListener('click', () => { const [a, b] = ouvChoisie.split(':'); demarrerPiece(Number(a), b === 'entree' ? 'entree' : Number(b)); });
       $('#bNon').addEventListener('click', () => { ajoutPiece = false; ouvChoisie = null; maj(); });
       return;
     }
@@ -1259,7 +1290,9 @@ function etapePieces() {
       <p class="resume centre">${sl.length} pièce${sl.length > 1 ? 's' : ''} mesurée${sl.length > 1 ? 's' : ''}${nonPlacees ? ' (certaines ne sont pas placées)' : ''}</p>
       ${carteSelection(sl)}
       <p class="aide centre">Voulez-vous ajouter une pièce ?</p>
+      ${BOUTONS_FICHIER}
       <div class="lignes"><button id="bAjout" type="button"${pieceChoisie != null ? ' class="sec"' : ''}>Ajouter une pièce</button></div>`;
+    lierFichier();
     const bm = $('#bModif');
     if (bm) bm.addEventListener('click', () => modifierPiece(pieceChoisie));
     zone.querySelectorAll('[data-mur]').forEach((b) => b.addEventListener('click', () => { murChoisi = Number(b.dataset.mur); maj(); }));
@@ -1298,11 +1331,7 @@ function etapePieces() {
 function etapePlanFinal() {
   app.innerHTML = `
     <div class="plan" id="plan"></div>
-    <div class="carte" id="bilan"></div>
-    <div class="lignes" style="margin-bottom:12px">
-      <button id="bSvg" type="button">Télécharger SVG</button>
-      <button id="bPng" type="button" class="sec">Télécharger PNG</button>
-    </div>`;
+    <div class="carte" id="bilan"></div>`;
   etat.rotation = etat.rotationPiece;
   $('#plan').innerHTML = planSVG(etat);
   etat.rotation = 0;
@@ -1312,29 +1341,46 @@ function etapePlanFinal() {
   $('#bilan').innerHTML = `<p class="resume">Surface : <b>${fmt(a.aire / 10000)} m²</b> · ${etat.piece.murs.length} murs<br>
     Ouvertures (en plus de la porte d'entrée) : <b>${nb('porte')}</b> porte(s), <b>${nb('fenetre')}</b> fenêtre(s), <b>${nb('ouverture')}</b> ouverture(s) libre(s)<br>
     ${legende(etat).map(esc).join('<br>')}</p>`;
-  $('#bSvg').addEventListener('click', () => telecharger('svg'));
-  $('#bPng').addEventListener('click', () => telecharger('png'));
 }
 
-// ---------- Export ----------
-async function telecharger(type) {
-  etat.rotation = etat.rotationPiece;
-  const svg = planSVG(etat, { clair: true, legende: legende(etat) });
-  etat.rotation = 0;
-  const nom = ['plan', etat.adresse.rue, etat.adresse.numero].filter(Boolean).join('-').replace(/[^\w-]+/g, '_').toLowerCase() || 'plan';
-  if (type === 'svg') return enregistrer(new Blob([svg], { type: 'image/svg+xml' }), `${nom}.svg`);
-  const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
-  const img = new Image();
-  await new Promise((ok, ko) => { img.onload = ok; img.onerror = ko; img.src = url; });
-  const echelle = 2000 / img.width;
-  const cv = document.createElement('canvas');
-  cv.width = 2000; cv.height = Math.round(img.height * echelle);
-  const ctx = cv.getContext('2d');
-  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height);
-  ctx.drawImage(img, 0, 0, cv.width, cv.height);
-  URL.revokeObjectURL(url);
-  cv.toBlob((b) => enregistrer(b, `${nom}.png`), 'image/png');
+// ---------- Fichier de sauvegarde ----------
+/** Enregistre toute la fiche dans un fichier, pour la recharger plus tard. */
+function sauvegarderFichier() {
+  const nom = ['speedyplan', etat.adresse.rue, etat.adresse.numero].filter(Boolean).join('-').replace(/[^\w-]+/g, '_').toLowerCase();
+  const { rotation, rotationPiece, ...fiche } = etat;
+  const contenu = { format: 'speedyplan', version: 2, enregistre: new Date().toISOString(), fiche };
+  enregistrer(new Blob([JSON.stringify(contenu, null, 1)], { type: 'application/json' }), `${nom}.speedyplan.json`);
 }
+
+/** Recharge une fiche depuis un fichier choisi par la personne. */
+async function ouvrirFichier(fichier) {
+  let fiche = null;
+  try {
+    const c = JSON.parse(await fichier.text());
+    fiche = c && c.format === 'speedyplan' ? depuis(c.fiche) : null;
+  } catch { fiche = null; }
+  if (!fiche) { alert('Ce fichier n\'est pas une sauvegarde SpeedyPlan lisible.'); return; }
+  const vide = !etat.piece.murs.length && !etat.pieces.length && !etat.adresse.rue;
+  if (!vide && !confirm('Remplacer la fiche en cours par celle du fichier ?')) return;
+  arreterBoussole();
+  etat = fiche;
+  ajoutPiece = false; ouvChoisie = null; pieceChoisie = null; murChoisi = null;
+  sauver();
+  rendre();
+}
+
+/** Boutons « Enregistrer / Ouvrir un fichier » (à placer dans un écran, puis appeler lierFichier). */
+const BOUTONS_FICHIER = `<div class="lignes" style="margin-top:16px">
+  <button id="bSauveFichier" type="button" class="sec">Enregistrer dans un fichier</button>
+  <button id="bOuvreFichier" type="button" class="sec">Ouvrir un fichier</button>
+  <input id="fichierIn" type="file" accept=".json,application/json" hidden>
+</div>`;
+function lierFichier() {
+  $('#bSauveFichier').addEventListener('click', sauvegarderFichier);
+  $('#bOuvreFichier').addEventListener('click', () => $('#fichierIn').click());
+  $('#fichierIn').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) ouvrirFichier(f); });
+}
+
 function enregistrer(blob, nom) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);

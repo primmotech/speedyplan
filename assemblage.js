@@ -268,6 +268,10 @@ export function ouvertureLibres(sl) {
   const prises = new Set(sl.filter((s) => s.lien).map((s) => `${s.lien.de}:${s.lien.ouv}`));
   const res = [];
   sl.forEach((s, j) => {
+    // La porte d'entrée du bâtiment (pièce de départ) donne sur l'extérieur : on peut y relier une terrasse, un jardin…
+    if (!s.lien && s.entree && s.entree.porte.largeur > 0 && s.entree.porte.distanceCoinGauche != null) {
+      res.push({ salle: j, ref: 'entree', libre: !prises.has(`${j}:entree`), o: { type: 'porte', mur: 0, ...s.entree.porte } });
+    }
     (s.ouvertures || []).forEach((o, k) => {
       if (o.type !== 'porte' && o.type !== 'ouverture') return;
       if (!(o.largeur > 0) || o.distanceCoinGauche == null || o.mur >= s.piece.murs.length) return;
@@ -353,8 +357,8 @@ export function planEnsembleSVG(etat, opt = {}) {
     const n = s.piece.murs.length;
     const liste = listeOuvertures(vue(etat, s), n);
     liste.forEach(({ o, mur }) => {
-      const k = (s.ouvertures || []).indexOf(o);
-      if (k < 0 && s.lien) return;
+      let k = (s.ouvertures || []).indexOf(o);
+      if (k < 0) { if (s.lien) return; k = 'entree'; }
       const loc = analyser(s.piece.murs, true).pts;
       const p = appliquer(ps[j], loc[mur]), q = appliquer(ps[j], loc[(mur + 1) % n]);
       const L = Math.hypot(q.x - p.x, q.y - p.y) || 1;
@@ -366,7 +370,7 @@ export function planEnsembleSVG(etat, opt = {}) {
       const couleur = o.type === 'fenetre' ? '#7fd6ff' : o.type === 'ouverture' ? '#3fb97f' : '#f0b429';
       const A2 = { x: a.x - nn.x * e, y: a.y - nn.y * e }, B2 = { x: b.x - nn.x * e, y: b.y - nn.y * e };
       svg += `<polygon points="${[a, b, B2, A2].map(P).join(' ')}" fill="${couleur}" fill-opacity="${o.type === 'ouverture' ? 0.35 : 0.8}"/>`;
-      const sel = k >= 0 ? libres.find((x) => x.salle === j && x.ref === k) : null;
+      const sel = libres.find((x) => x.salle === j && x.ref === k) || null;
       if (sel) {
         const m = { x: (a.x + b.x) / 2 - nn.x * e / 2, y: (a.y + b.y) / 2 - nn.y * e / 2 };
         const id = `${j}:${k}`;

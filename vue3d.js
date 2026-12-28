@@ -120,26 +120,38 @@ export function construireTout(etat) {
   const sl = salles(etat), ps = poses(sl);
   const faces = [], sortant = [];
   let hmax = 0;
+  // Niveau du sol de chaque pièce : celui de la pièce d'origine + la marche de passage (montante +, descendante −).
+  const niveaux = new Array(sl.length).fill(null);
+  const niveau = (j, garde = 0) => {
+    if (niveaux[j] != null) return niveaux[j];
+    const l = sl[j] && sl[j].lien;
+    niveaux[j] = !l || garde > 50 ? 0 : niveau(l.de, garde + 1) + (Number(l.seuil) || 0);
+    return niveaux[j];
+  };
   sl.forEach((s, j) => {
     if (!ps[j]) return;
+    const dz = niveau(j);
     const m = construire(vue(etat, s));
     if (!m) return;
     const dec = sortant.length;
     const pose = ps[j];
-    const T = (p) => { const g = appliquer(pose, { x: p.x, y: -p.y }); return { x: g.x, y: -g.y, z: p.z }; };
+    const T = (p) => { const g = appliquer(pose, { x: p.x, y: -p.y }); return { x: g.x, y: -g.y, z: p.z + dz }; };
     for (const f of m.faces) faces.push({ ...f, mur: f.mur < 0 ? -1 : f.mur + dec, pts: f.pts.map(T) });
     for (const o of m.sortant) {
       const ox = o.x, oy = -o.y;
       sortant.push({ x: pose.c * ox - pose.s * oy, y: -(pose.s * ox + pose.c * oy) });
     }
-    hmax = Math.max(hmax, m.hmax);
+    hmax = Math.max(hmax, m.hmax + dz);
   });
   if (!faces.length) return null;
   const pts = faces.flatMap((f) => f.pts);
   const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+  const zs = pts.map((p) => p.z);
+  const zmin = Math.min(...zs), zmax = Math.max(...zs);
   const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2;
-  const rayon = Math.max(...pts.map((p) => Math.hypot(p.x - cx, p.y - cy)), hmax / 2);
-  return { faces, sortant, centre: { x: cx, y: cy, z: hmax / 2 }, rayon: Math.hypot(rayon, hmax / 2), hmax };
+  const demi = (zmax - zmin) / 2;
+  const rayon = Math.max(...pts.map((p) => Math.hypot(p.x - cx, p.y - cy)), demi);
+  return { faces, sortant, centre: { x: cx, y: cy, z: (zmin + zmax) / 2 }, rayon: Math.hypot(rayon, demi), hmax };
 }
 
 const COULEURS = { inner: [58, 82, 105], outer: [86, 118, 148], cap: [150, 180, 205], reveal: [105, 134, 160], floor: [34, 50, 64] };
