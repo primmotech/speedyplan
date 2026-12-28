@@ -6,6 +6,7 @@
 // (Le modèle de geometry.js est le même, simplement tracé sans retournement.)
 import { analyser, sommets, nomCardinal, orientationFacade } from './geometry.js';
 import { fleche, texteRouge, ROUGE } from './dessins.js';
+import { polygoneTremie } from './tremie.js';
 
 const D2R = Math.PI / 180;
 const SOMBRE = { fond: 'none', mur: '#4cc2ff', remplissage: 'rgba(76,194,255,.10)', texte: '#e6edf3', doux: '#8b9bab', porte: '#f0b429', fenetre: '#7fd6ff', erreur: '#ff6b6b', ok: '#3fb97f', bande: 'rgba(76,194,255,.28)' };
@@ -83,6 +84,8 @@ export function planSVG(etat, opt = {}) {
   const a0 = analyser(murs, ferme);
   const a = th ? { ...a0, pts: a0.pts.map(rot), contour: a0.contour.map(rot), cap: a0.cap + rotDeg } : a0;
   const pts = a.pts;
+  // Trémies de la pièce (et celle par laquelle on est arrivé, à l'étage), vues de dessus.
+  const polysTr = [...(etat.tremies || []).map((t) => polygoneTremie(etat, t)), etat.tremieLiee].filter(Boolean).map((pl) => pl.map(rot));
   const exterieur = avecBande ? contourExterieur(pts.slice(0, n), ep) : null;
 
   // Mur en cours de mesure : flèche rouge (longueur) ou arc rouge (angle).
@@ -114,7 +117,7 @@ export function planSVG(etat, opt = {}) {
   };
 
   // Emprise du dessin.
-  const tous = [...pts, ...(exterieur || []), ...(rouge ? [rouge.q, ...(rouge.suite ? [rouge.suite] : [])] : []), ...(fantPts || [])];
+  const tous = [...pts, ...(exterieur || []), ...(rouge ? [rouge.q, ...(rouge.suite ? [rouge.suite] : [])] : []), ...(fantPts || []), ...polysTr.flat()];
   const xs = tous.map((p) => p.x), ys = tous.map((p) => p.y);
   for (const { o, mur } of ouvs) {
     const e = bouts(mur);
@@ -153,6 +156,8 @@ export function planSVG(etat, opt = {}) {
   // Contour réel.
   const chemin = a.contour.map((p, i) => (i ? 'L' : 'M') + P(p)).join(' ') + (ferme ? ' Z' : '');
   if (n) svg += `<path d="${chemin}" fill="${ferme ? c.remplissage : 'none'}" stroke="${c.mur}" stroke-width="${r(trait)}" stroke-linejoin="round" stroke-linecap="round"/>`;
+
+  for (const pl of polysTr) svg += `<polygon points="${pl.map(P).join(' ')}" fill="rgba(199,146,234,.25)" stroke="#c792ea" stroke-width="${r(trait * 1.6)}" stroke-dasharray="${r(trait * 5)} ${r(trait * 3.5)}"/>`;
 
   // Mur dont on parle (surligné en rouge, avec son coin gauche).
   if (opt.murActif != null && opt.murActif < n) {

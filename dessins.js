@@ -354,7 +354,7 @@ export function seuilPassage(h, nomAvant = 'pièce précédente') {
   let s = `<rect x="8" y="${yA}" width="142" height="60" fill="url(#hach)" stroke="${C.mur}" stroke-width="2"/>`;
   s += `<rect x="150" y="${yB}" width="142" height="${185 - yB}" fill="url(#hach)" stroke="${C.mur}" stroke-width="2"/>`;
   s += `<rect x="138" y="22" width="24" height="${haut - 22}" fill="url(#hach)" stroke="${C.mur}" stroke-width="2"/>`;
-  s += `<text x="14" y="112" fill="${C.doux}" font-size="12" ${FONT}>${nomAvant}</text><text x="286" y="${yB - 12}" fill="${C.doux}" font-size="12" text-anchor="end" ${FONT}>cette pièce</text>`;
+  s += `<text x="14" y="112" fill="${C.doux}" font-size="12" ${FONT}>${nomAvant}</text><text x="286" y="${yB - 12}" fill="${C.doux}" font-size="12" text-anchor="end" ${FONT}>nouvelle pièce</text>`;
   s += `<path d="M48,${yA - 30} L118,${yA - 30}" stroke="${C.doux}" stroke-width="2" stroke-dasharray="5 4"/><polygon points="118,${yA - 36} 128,${yA - 30} 118,${yA - 24}" fill="${C.doux}"/>`;
   if (Math.abs(v) > 0.05) {
     s += fleche(150, yA, 150, yB, 3, 12);

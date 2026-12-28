@@ -1,0 +1,41 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { nouvelleTremie, origineTremie, polygoneTremie, geomEtage, polygoneTremieEtage } from '../tremie.js';
+import { planTremieSVG } from '../plantremie.js';
+
+const salle = (a, b) => ({ piece: { murs: [{ longueur: a, angle: 90 }, { longueur: b, angle: 90 }, { longueur: a, angle: 90 }, { longueur: b, angle: 90 }], ferme: true, angleA: 90 } });
+const tremie = () => {
+  const t = nouvelleTremie('plafond');
+  Object.assign(t, { coin: 0, d1: 100, d2: 50 });
+  t.contour = { murs: [{ longueur: 200, angle: 90 }, { longueur: 80, angle: 90 }, { longueur: 200, angle: 90 }, { longueur: 80, angle: 90 }], ferme: true, angleA: 90 };
+  return t;
+};
+
+test('trémie : coin 1, 100 cm du mur 1 et 50 cm du dernier mur', () => {
+  const S = salle(400, 300), t = tremie();
+  const o = origineTremie(S, t);
+  // coin 1 = (0,0) ; distance au mur 1 (y = 0) = 100 → y = 100 ; distance au dernier mur (x = 0) = 50 → x = 50
+  assert.ok(Math.abs(o.T0.x - 50) < 1e-6 && Math.abs(o.T0.y - 100) < 1e-6, JSON.stringify(o.T0));
+  const poly = polygoneTremie(S, t);
+  assert.equal(poly.length, 4);
+  assert.ok(poly.every((p) => p.x >= 49.9 && p.x <= 250.1 && p.y >= 99.9 && p.y <= 180.1));
+});
+
+test('à l\'étage : on retrouve la même trémie avec les mêmes distances', () => {
+  const haut = salle(500, 400);
+  const lien = { d1: 100, d2: 50, angle: 0 };
+  const g = geomEtage(haut, lien);
+  assert.ok(Math.abs(g.v.x - 50) < 1e-6 && Math.abs(g.v.y - 100) < 1e-6);
+  const poly = polygoneTremieEtage(haut, lien, tremie());
+  assert.equal(poly.length, 4);
+});
+
+test('dessins de trémie sans NaN', () => {
+  const S = salle(400, 300), t = tremie();
+  for (const m of ['coin', 'distances', 'contour']) {
+    const svg = planTremieSVG(S, t, m, { mesure: { longueur: 100, angle: 90, focus: 'longueur' } });
+    assert.ok(!svg.includes('NaN'), m);
+  }
+  const incomplet = { ...nouvelleTremie('sol'), coin: 1 };
+  assert.ok(!planTremieSVG(S, incomplet, 'distances').includes('NaN'));
+});

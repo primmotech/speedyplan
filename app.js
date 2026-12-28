@@ -3,7 +3,9 @@ import {
 } from './geometry.js';
 import { planSVG, seuilSVG, legende, fmt } from './plan.js';
 import { construireTout, dessiner } from './vue3d.js';
-import { salles, poses, nomSalle, ouvertureDe, rotationDeg, aligner, chevauchements, corriger, ouvertureLibres, entreeDepuis, texteDecalage, planEnsembleSVG } from './assemblage.js';
+import { nouvelleTremie, origineTremie, refTremie, estRefTremie, indexTremie, polygoneTremieEtage } from './tremie.js';
+import { planTremieSVG, planDepartSVG } from './plantremie.js';
+import { salles, poses, etagesSalles, nomSalle, ouvertureDe, rotationDeg, aligner, chevauchements, corriger, ouvertureLibres, entreeDepuis, texteDecalage, planEnsembleSVG } from './assemblage.js';
 import { porteFace, murEpaisseur, porteOuverture, boussole, ouvFace, seuilPassage, murFace, ouvertureHaut, murVide, murOuvertures, pictogramme } from './dessins.js';
 
 const CLE = 'speedyplan.v2';
@@ -26,11 +28,16 @@ const neuf = () => ({
   epaisseurs: {}, // épaisseur de chaque mur (cm), par numéro de mur
   hauteurs: {}, // hauteur de chaque mur : {constante, valeur, points:[{x,h}]}
   pieces: [], // pièces déjà mesurées (même contenu que la pièce en cours) ; la pièce en cours est toujours la dernière
+  tremies: [], // trémies de la pièce en cours (plafond → étage, sol → cave)
   nom: '', // nom de la pièce en cours (vide : « Pièce n »)
   lien: null, // pièce en cours : { de: pièce d'origine, ouv: indice de l'ouverture partagée, decalage:{along,normal} } ; null pour la première
 });
 
 /** Fiche valide à partir de données lues (stockage ou fichier) ; null si elles n'y ressemblent pas. */
+const CHAMPS_PIECE = ['piece', 'entree', 'ouvertures', 'nbOuv', 'epaisseurs', 'hauteurs', 'lien', 'nom', 'tremies'];
+const extraire = (src) => Object.fromEntries(CHAMPS_PIECE.map((k) => [k, src[k]]));
+const remplir = (cible, src) => Object.assign(cible, extraire(src), { lien: src.lien || null, nom: src.nom || '', tremies: src.tremies || [] });
+
 function depuis(s) {
   try {
     if (s && typeof s === 'object' && s.piece && Array.isArray(s.piece.murs) && s.entree && s.entree.porte) {
@@ -41,6 +48,8 @@ function depuis(s) {
       e.hauteurs = s.hauteurs && typeof s.hauteurs === 'object' ? s.hauteurs : {};
       e.pieces = Array.isArray(s.pieces) ? s.pieces : [];
       e.nom = typeof s.nom === 'string' ? s.nom : '';
+      e.tremies = Array.isArray(s.tremies) ? s.tremies : [];
+      for (const p of e.pieces) if (p && !Array.isArray(p.tremies)) p.tremies = [];
       e.lien = s.lien && typeof s.lien === 'object' ? s.lien : null;
       if (e.pieces.some((p) => !p || !p.piece || !Array.isArray(p.piece.murs) || !p.entree)) return null;
       return e;
@@ -191,7 +200,7 @@ function etapeSeuilPassage() {
   const parent = nomSalle(salles(etat)[L.de], L.de);
   ecranMesure({
     sansCadre: true,
-    aide: `En passant de « ${esc(parent)} » à cette pièce, y a-t-il une marche ? Montante : le sol de cette pièce est plus haut. Descendante : il est plus bas. 0 : de plain-pied.`,
+    aide: `En passant de « ${esc(parent)} » à la nouvelle pièce, y a-t-il une marche ? Montante : le sol de la nouvelle pièce est plus haut. Descendante : il est plus bas. 0 : de plain-pied.`,
     dessin: () => seuilPassage(L.seuil || 0, esc(parent)),
     corps: `<div class="choix" style="margin-bottom:12px">${bouton('lien.sens', 'montante', 'Marche montante')}${bouton('lien.sens', 'descendante', 'Marche descendante')}</div>
       <div class="carte">${champ('Hauteur de la marche (cm)', 'lien.seuilAbs', 'num plein')}</div>`,
@@ -229,9 +238,16 @@ const ETAPES_SUITE = () => [
   ETAPES_BASE.find((e) => e.t === 'Murs'),
 ];
 
+/** Pièce d'étage (ou de cave) : le coin de départ se situe à partir de la trémie, il n'y a pas de porte d'entrée. */
+const ETAPES_ETAGE = () => [
+  { t: 'Nom de la pièce', f: etapeNomPiece },
+  { t: 'Départ depuis la trémie', f: etapeDepartTremie },
+  ETAPES_BASE.find((e) => e.t === 'Murs'),
+];
+
 /** Liste des écrans : le parcours de base, puis les ouvertures de chaque mur une fois le contour fermé. */
 function parcours() {
-  const P = etat.lien ? ETAPES_SUITE().slice() : ETAPES_BASE.slice();
+  const P = etat.lien ? (estRefTremie(etat.lien.ouv) ? ETAPES_ETAGE() : ETAPES_SUITE()).slice() : ETAPES_BASE.slice();
   const n = etat.piece.murs.length;
   if (!etat.piece.ferme || n < 3) return P;
   for (let i = 0; i < n; i++) {
@@ -249,6 +265,13 @@ function parcours() {
   if (etat.hauteurs.plafond && etat.hauteurs.plafond.horizontal === false) {
     for (let i = 0; i < n; i++) P.push({ t: `Mur ${i + 1} · hauteur`, f: () => etapeHauteur(i) });
   }
+  P.push({ t: 'Trémies', f: etapeTremies });
+  etat.tremies.forEach((tr, k) => {
+    P.push({ t: titreTremie(k, 'coin'), f: () => etapeTremieCoin(k) });
+    P.push({ t: titreTremie(k, 'distances'), f: () => etapeTremieDistances(k) });
+    P.push({ t: titreTremie(k, 'contour'), f: () => etapeTremieContour(k) });
+    P.push({ t: titreTremie(k, 'plancher'), f: () => etapeTremiePlancher(k) });
+  });
   P.push({ t: 'Plan terminé', f: etapePlanFinal });
   P.push({ t: 'Pièces', f: etapePieces });
   P.push({ t: 'Vue 3D', f: etapeVue3D });
@@ -293,7 +316,14 @@ $('#prec').addEventListener('click', () => aller(etat.etape - 1));
 $('#suiv').addEventListener('click', () => aller(etat.etape + 1));
 
 function rendre() {
-  { const sl = salles(etat); etat.rotationPiece = rotationDeg(sl, sl.length - 1); etat.rotation = 0; } // les plans de mesure restent dans la vue de la personne
+  { const sl = salles(etat); etat.rotationPiece = rotationDeg(sl, sl.length - 1); etat.rotation = 0;
+    // Trémie par laquelle on est arrivé (étage ou cave), dessinée dans le repère de cette pièce.
+    etat.tremieLiee = null;
+    if (etat.lien && estRefTremie(etat.lien.ouv)) {
+      const tr = sl[etat.lien.de] && sl[etat.lien.de].tremies[indexTremie(etat.lien.ouv)];
+      if (tr) etat.tremieLiee = polygoneTremieEtage(etat, etat.lien, tr);
+    }
+  } // les plans de mesure restent dans la vue de la personne
   barre();
   const P = parcours();
   etat.etape = Math.min(etat.etape, P.length - 1);
@@ -749,7 +779,7 @@ function ajusterOuvertures(i, n) {
 
 function etapeNbOuv(i) {
   if (etat.nbOuv[i] == null) { etat.nbOuv[i] = 0; sauver(); }
-  const premier = i === 0;
+  const premier = i === 0 && !(etat.lien && estRefTremie(etat.lien.ouv));
   ecranMesure({
     aide: premier
       ? 'Mur 1 (en rouge sur le plan) : combien d\'ouvertures y a-t-il EN PLUS de la porte d\'entrée ? (autres portes, fenêtres, ouvertures sans porte ni fenêtre)'
@@ -950,6 +980,220 @@ function etapeEpaisseurMurPlan(i) {
     aide: `Mur ${i + 1} (en rouge sur le plan) : mesurez son épaisseur, c'est la flèche rouge. Le plan montre le mur autour de la pièce.`,
     dessin: () => planSVG(etat, { murActif: i, mesureEp: { valeur: etat.epaisseurs[i] } }),
     corps: champ('Épaisseur du mur (cm)', `epaisseurs.${i}`, 'num'),
+  });
+}
+
+// ---------- Trémies ----------
+const SENS_TXT = { plafond: 'plafond', sol: 'sol' };
+const titreTremie = (k, t) => `Trémie ${k + 1} · ${t}`;
+const versEtape = (titre) => aller(Math.max(0, parcours().findIndex((e) => e.t === titre)));
+
+/** Y a-t-il une trémie dans le plafond (escalier vers l'étage) ou dans le sol (escalier vers la cave) ? */
+function etapeTremies() {
+  const rendreEcran = () => {
+    app.innerHTML = `
+      <div class="plan" id="dessin"></div>
+      <p class="aide">Y a-t-il une trémie, c'est-à-dire une ouverture pour un escalier, dans le plafond de cette pièce (vers un étage) ou dans son sol (vers une cave) ?</p>
+      <div id="liste"></div>
+      <div class="lignes" style="flex-direction:column;gap:8px;margin-bottom:12px">
+        <button id="bTP" type="button" class="sec" style="flex:none">Ajouter une trémie dans le plafond ▲</button>
+        <button id="bTS" type="button" class="sec" style="flex:none">Ajouter une trémie dans le sol ▼ (cave)</button>
+      </div>
+      <p class="aide centre">Sans trémie, passez à l'écran suivant.</p>`;
+    $('#dessin').innerHTML = planSVG(etat);
+    $('#liste').innerHTML = etat.tremies.map((t, k) => `
+      <div class="carte" style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px">
+        <span>${t.sens === 'sol' ? '▼' : '▲'} Trémie ${k + 1} · ${SENS_TXT[t.sens]}${t.contour.ferme ? '' : ' <small>(à finir)</small>'}</span>
+        <span style="display:flex;gap:8px"><button type="button" class="sec" style="width:auto;flex:none" data-edit="${k}">Modifier</button><button type="button" class="danger" style="width:auto;flex:none" data-del="${k}">✕</button></span>
+      </div>`).join('');
+    const ajouter = (sens) => {
+      etat.tremies.push(nouvelleTremie(sens));
+      sauver();
+      versEtape(titreTremie(etat.tremies.length - 1, 'coin'));
+    };
+    $('#bTP').addEventListener('click', () => ajouter('plafond'));
+    $('#bTS').addEventListener('click', () => ajouter('sol'));
+    app.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => versEtape(titreTremie(Number(b.dataset.edit), 'coin'))));
+    app.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', () => {
+      const k = Number(b.dataset.del);
+      const utilisee = salles(etat).some((s) => s.lien && s.lien.de === etat.pieces.length && s.lien.ouv === refTremie(k));
+      if (utilisee) { alert('Une pièce est reliée à cette trémie : modifiez ou annulez d\'abord cette pièce.'); return; }
+      if (!confirm('Supprimer cette trémie ?')) return;
+      etat.tremies.splice(k, 1);
+      sauver();
+      rendreEcran();
+      barre();
+    }));
+  };
+  rendreEcran();
+}
+
+/** Choix du coin entre deux murs, sur le plafond vu de dessus. */
+function etapeTremieCoin(k) {
+  const t = etat.tremies[k];
+  const n = etat.piece.murs.length;
+  if (t.coin == null) { t.coin = 0; sauver(); }
+  app.innerHTML = `
+    <div class="plan" id="dessin"></div>
+    <p class="aide">${t.sens === 'sol' ? 'Le sol' : 'Le plafond'} de la pièce vu de dessus. Choisissez le coin entre deux murs depuis lequel vous allez situer la trémie : touchez-le sur le plan.</p>
+    <div class="carte" id="infoCoin"></div>`;
+  const maj = () => {
+    $('#dessin').innerHTML = planTremieSVG(etat, t, 'coin');
+    $('#infoCoin').innerHTML = `<p class="resume centre">Coin <b>${t.coin + 1}</b> : entre le mur ${((t.coin + n - 1) % n) + 1} et le mur ${t.coin + 1}</p>`;
+  };
+  $('#dessin').addEventListener('click', (e) => {
+    const c = e.target.closest('[data-coin]');
+    if (c) { t.coin = Number(c.dataset.coin); sauver(); maj(); }
+  });
+  maj();
+}
+
+/** Les deux distances entre le coin choisi (ses deux murs) et le premier coin de la trémie. */
+function etapeTremieDistances(k) {
+  const t = etat.tremies[k];
+  const n = etat.piece.murs.length, c = t.coin ?? 0, p = (c + n - 1) % n;
+  ecranMesure({
+    aide: `Coin ${c + 1} (entre le mur ${p + 1} et le mur ${c + 1}). Mesurez où se trouve le premier coin de la trémie : sa distance au mur ${c + 1}, puis sa distance au mur ${p + 1}. Ce sont les flèches rouges, mesurées perpendiculairement à chaque mur.`,
+    dessin: () => planTremieSVG(etat, t, 'distances'),
+    corps: `<div class="grille">${champ(`Distance au mur ${c + 1} (cm)`, `tremies.${k}.d1`, 'num')}${champ(`Distance au mur ${p + 1} (cm)`, `tremies.${k}.d2`, 'num')}</div>
+      <details style="margin-top:10px"><summary class="aide">Le premier côté de la trémie n'est pas parallèle au mur ${c + 1} ?</summary>
+        ${champ(`Angle avec le mur ${c + 1} (°, 0 = parallèle)`, `tremies.${k}.angle`, 'num plein')}</details>`,
+  });
+}
+
+/** Contour de la trémie : mesuré comme celui d'une pièce (côtés et angles), avec fermeture automatique. */
+function etapeTremieContour(k) {
+  const t = etat.tremies[k];
+  const C = t.contour;
+  app.innerHTML = `
+    <div class="plan" id="dessin"></div>
+    <div class="carte">
+      <p class="aide">Mesurez le contour de la trémie comme celui d'une pièce : partez de son premier coin, premier côté vers la droite (parallèle au mur), puis tournez dans le sens des aiguilles d'une montre. La valeur à saisir est en rouge.</p>
+      <div id="lignesT"></div>
+      <div id="ajoutT">
+        <h2 id="titreT" style="margin-top:10px"></h2>
+        <div class="grille">
+          <div><label>Longueur (cm)</label><input id="tL" type="text" inputmode="decimal" autocomplete="off"></div>
+          <div><label>Angle avec le côté suivant (°)</label><input id="tA" type="text" inputmode="decimal" value="90" autocomplete="off"></div>
+        </div>
+        <p class="aide" style="margin:8px 0 0">Pour le dernier côté, l'angle est celui avec le côté 1.</p>
+      </div>
+    </div>
+    <div class="lignes" id="boutonsT" style="margin-bottom:12px">
+      <button id="tSuiv" type="button">Côté suivant</button>
+      <button id="tDern" type="button" class="sec">C'est le dernier côté</button>
+    </div>
+    <div id="suggT" hidden>
+      <div class="carte sugg"><h2 id="suggTitreT"></h2><p id="suggTexteT"></p></div>
+      <div class="lignes" style="margin-bottom:12px"><button id="tAuto" type="button">Fermer la trémie</button></div>
+    </div>
+    <div id="statutT" hidden></div>`;
+  const tL = $('#tL'), tA = $('#tA');
+  let focus = 'longueur';
+  const proposition = () => (C.ferme || C.murs.length < 2 ? null : (fermetureUnMur(C.murs) || fermetureAuto(C.murs, C.angleA ?? 90)));
+
+  const lignes = () => {
+    $('#lignesT').innerHTML = C.murs.map((m, i) => `
+      <div class="mur" data-i="${i}">
+        <b>${i + 1}</b>
+        <input data-champ="longueur" type="text" inputmode="decimal" value="${m.longueur}">
+        <input data-champ="angle" type="text" inputmode="decimal" value="${m.angle}">
+        ${i === C.murs.length - 1 ? '<button type="button" class="danger" data-sup>✕</button>' : '<span></span>'}
+      </div>`).join('');
+    $('#lignesT').querySelectorAll('.mur').forEach((ligne) => {
+      const i = +ligne.dataset.i;
+      ligne.querySelectorAll('input').forEach((inp) => inp.addEventListener('input', () => { C.murs[i][inp.dataset.champ] = nombre(inp.value) ?? 0; sauver(); maj(); }));
+      const sup = ligne.querySelector('[data-sup]');
+      if (sup) sup.addEventListener('click', () => { C.murs.pop(); C.ferme = false; sauver(); lignes(); maj(); });
+    });
+  };
+
+  const maj = () => {
+    const sugg = proposition();
+    const mesure = !C.ferme ? { longueur: nombre(tL.value), angle: nombre(tA.value), focus } : null;
+    $('#dessin').innerHTML = planTremieSVG(etat, t, 'contour', { mesure, fantome: sugg ? sugg.murs : null });
+    $('#ajoutT').hidden = C.ferme;
+    $('#boutonsT').hidden = C.ferme;
+    $('#titreT').textContent = `Côté ${C.murs.length + 1}`;
+    $('#suggT').hidden = !sugg;
+    if (sugg) {
+      const un = sugg.murs.length === 1;
+      $('#suggTitreT').textContent = un ? 'Fermer la trémie avec le dernier côté ?' : 'Fermer la trémie automatiquement ?';
+      $('#suggTexteT').innerHTML = un
+        ? `Dernier côté : <b>${fmt(sugg.murs[0].longueur)} cm</b>, déduit des autres mesures (angle avec le côté 1 : ${fmt(sugg.murs[0].angle)}°).`
+        : `Côté ${C.murs.length + 1} : <b>${fmt(sugg.murs[0].longueur)} cm</b> · côté ${C.murs.length + 2} : <b>${fmt(sugg.murs[1].longueur)} cm</b> (en supposant un angle de ${fmt(C.angleA ?? 90)}° au premier coin).`;
+    }
+    const st = $('#statutT');
+    st.hidden = !(C.ferme && C.murs.length >= 3);
+    if (!st.hidden) {
+      const a = analyser(C.murs, true);
+      const ok = a.ecart <= 0.5 && Math.abs(a.ecartAngle) <= 0.2;
+      st.innerHTML = `<div class="carte">${ok ? '<p class="ok">✓ La trémie se ferme.</p>' : `<p class="alerte">La trémie ne se ferme pas tout à fait : écart de <b>${fmt(a.ecart)} cm</b>.</p>`}
+        <p class="resume">Surface : <b>${fmt(a.aire / 10000)} m²</b>${origineTremie(etat, t) ? '' : '<br>Renseignez d\'abord sa position (écrans précédents).'}</p></div>
+        <div class="lignes" style="margin-bottom:12px">${ok ? '' : '<button id="tAjuste" type="button">Ajuster automatiquement</button>'}<button id="tRouvre" type="button" class="sec">Corriger les côtés</button></div>`;
+      const aj = $('#tAjuste');
+      if (aj) aj.addEventListener('click', () => { C.murs = ajuster(C.murs) || repartir(C.murs); sauver(); lignes(); maj(); });
+      $('#tRouvre').addEventListener('click', () => { C.ferme = false; sauver(); lignes(); maj(); });
+    }
+  };
+
+  const ajouterCote = (dernier) => {
+    const L = nombre(tL.value), A = nombre(tA.value);
+    if (!(L > 0)) { tL.focus(); return; }
+    if (!(A > 0 && A < 360)) { tA.focus(); return; }
+    C.murs.push({ longueur: L, angle: A });
+    if (dernier) C.ferme = true;
+    sauver();
+    tL.value = ''; tA.value = '90'; focus = 'longueur';
+    lignes(); maj();
+    if (!dernier) tL.focus();
+  };
+  tL.addEventListener('focus', () => { focus = 'longueur'; maj(); });
+  tA.addEventListener('focus', () => { focus = 'angle'; maj(); });
+  tL.addEventListener('input', maj); tA.addEventListener('input', maj);
+  tL.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); tA.focus(); tA.select(); } });
+  tA.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); ajouterCote(false); } });
+  $('#tSuiv').addEventListener('click', () => ajouterCote(false));
+  $('#tDern').addEventListener('click', () => ajouterCote(true));
+  $('#tAuto').addEventListener('click', () => {
+    const f = proposition();
+    if (!f) return;
+    C.murs.push(...f.murs);
+    C.ferme = true;
+    sauver(); lignes(); maj();
+  });
+  lignes();
+  maj();
+  if (!C.ferme) tL.focus();
+}
+
+/** Épaisseur du plancher, au bord de la trémie. */
+function etapeTremiePlancher(k) {
+  const t = etat.tremies[k];
+  if (t.plancher == null) {
+    const avant = etat.tremies.find((x) => x.plancher > 0);
+    t.plancher = avant ? avant.plancher : 25;
+    sauver();
+  }
+  ecranMesure({
+    aide: `Mesurez l'épaisseur du plancher, au bord de la trémie (la tranche visible de la dalle ou du plancher entre les deux niveaux).`,
+    dessin: () => planTremieSVG(etat, t, 'plancher'),
+    corps: champ('Épaisseur du plancher (cm)', `tremies.${k}.plancher`, 'num plein'),
+  });
+}
+
+/** À l'étage (ou à la cave) : on part du coin de la trémie pour situer le coin de départ de nos mesures. */
+function etapeDepartTremie() {
+  const L = etat.lien;
+  const X = salles(etat)[L.de];
+  const t = X.tremies[indexTremie(L.ouv)];
+  const haut = t.sens !== 'sol';
+  ecranMesure({
+    aide: `Vous êtes ${haut ? 'à l\'étage, en haut de l\'escalier' : 'à la cave, en bas de l\'escalier'}. Le coin de départ de vos mesures est celui entre le dernier mur et le mur 1. Donnez sa position par rapport au premier coin de la trémie : distance de ce coin au mur 1, puis au dernier mur (flèches rouges). Les valeurs mesurées en ${haut ? 'bas' : 'haut'} sont reprises : corrigez-les si besoin.`,
+    dessin: () => planDepartSVG(t, L),
+    corps: `<div class="grille">${champ('Distance au mur 1 (cm)', 'lien.d1', 'num')}${champ('Distance au dernier mur (cm)', 'lien.d2', 'num')}</div>
+      <details style="margin-top:10px"><summary class="aide">Le mur 1 n'est pas parallèle au premier côté de la trémie ?</summary>
+        ${champ('Angle entre le premier côté de la trémie et le mur 1 (°, 0 = parallèle)', 'lien.angle', 'num plein')}</details>`,
   });
 }
 
@@ -1186,8 +1430,8 @@ function modifierPiece(k, cible = null) {
     const rangees = ordre.map((j) => sl[j]);
     for (const p of rangees) if (p.lien) p.lien.de = nouveau.get(p.lien.de);
     const cible = rangees[rangees.length - 1];
-    etat.pieces = rangees.slice(0, -1).map((p) => ({ piece: p.piece, entree: p.entree, ouvertures: p.ouvertures, nbOuv: p.nbOuv, epaisseurs: p.epaisseurs, hauteurs: p.hauteurs, lien: p.lien, nom: p.nom }));
-    Object.assign(etat, { piece: cible.piece, entree: cible.entree, ouvertures: cible.ouvertures, nbOuv: cible.nbOuv, epaisseurs: cible.epaisseurs, hauteurs: cible.hauteurs, lien: cible.lien || null, nom: cible.nom || '' });
+    etat.pieces = rangees.slice(0, -1).map((p) => extraire(p));
+    remplir(etat, cible);
   }
   ajoutPiece = false; ouvChoisie = null; pieceChoisie = null; murChoisi = null;
   etat.etape = indexEtape(cible);
@@ -1198,7 +1442,7 @@ function modifierPiece(k, cible = null) {
 function annulerPiece() {
   if (!etat.pieces.length) return;
   const prec = etat.pieces.pop();
-  Object.assign(etat, { piece: prec.piece, entree: prec.entree, ouvertures: prec.ouvertures, nbOuv: prec.nbOuv, epaisseurs: prec.epaisseurs, hauteurs: prec.hauteurs, lien: prec.lien || null, nom: prec.nom || '' });
+  remplir(etat, prec);
   ajoutPiece = false; ouvChoisie = null;
   etat.etape = parcours().length - 2;
   sauver();
@@ -1207,14 +1451,18 @@ function annulerPiece() {
 
 function demarrerPiece(salle, ref) {
   const X = salles(etat)[salle];
-  const ov = ouvertureDe(X, ref);
-  const o = ov.o;
-  const e = X.epaisseurs[ov.mur] ?? o.epaisseur ?? X.entree.epaisseurMur ?? null;
-  etat.pieces.push({ piece: etat.piece, entree: etat.entree, ouvertures: etat.ouvertures, nbOuv: etat.nbOuv, epaisseurs: etat.epaisseurs, hauteurs: etat.hauteurs, lien: etat.lien, nom: etat.nom });
+  const parTremie = estRefTremie(ref);
+  const ov = parTremie ? null : ouvertureDe(X, ref);
+  const o = ov && ov.o;
+  const e = ov ? (X.epaisseurs[ov.mur] ?? o.epaisseur ?? X.entree.epaisseurMur ?? null) : null;
+  etat.pieces.push(extraire(etat));
   etat.piece = { murs: [], ferme: false, angleA: 90 };
-  etat.entree = entreeDepuis(o, e);
-  etat.ouvertures = []; etat.nbOuv = {}; etat.epaisseurs = {}; etat.hauteurs = {}; etat.nom = '';
-  etat.lien = { de: salle, ouv: ref, decalage: { along: 0, normal: 0 } };
+  etat.entree = parTremie
+    ? { epaisseurMur: null, porte: { largeur: null, hauteur: null, vitreHaut: false, vitreBas: false, ouverture: 'interieur', charniere: 'gauche', distanceCoinGauche: null } }
+    : entreeDepuis(o, e);
+  etat.ouvertures = []; etat.nbOuv = {}; etat.epaisseurs = {}; etat.hauteurs = {}; etat.nom = ''; etat.tremies = [];
+  { const tr = parTremie ? X.tremies[indexTremie(ref)] : null;
+    etat.lien = { de: salle, ouv: ref, decalage: { along: 0, normal: 0 }, ...(tr ? { d1: tr.d1, d2: tr.d2, angle: 0 } : {}) }; }
   ajoutPiece = false; ouvChoisie = null;
   etat.etape = 0;
   sauver();
@@ -1257,7 +1505,7 @@ function etapePieces() {
            <div class="lignes"><button id="bNon" type="button" class="sec">Annuler</button></div>`
         : `<p class="aide">Il n'y a aucune ouverture libre à relier (portes ou ouvertures sans porte, pas déjà reliées). Ajoutez-en une à la pièce concernée avec « Précédent ».</p>
            <div class="lignes"><button id="bNon" type="button" class="sec">Retour</button></div>`;
-      $('#bGo') && $('#bGo').addEventListener('click', () => { const [a, b] = ouvChoisie.split(':'); demarrerPiece(Number(a), b === 'entree' ? 'entree' : Number(b)); });
+      $('#bGo') && $('#bGo').addEventListener('click', () => { const [a, b] = ouvChoisie.split(':'); demarrerPiece(Number(a), b === 'entree' || estRefTremie(b) ? b : Number(b)); });
       $('#bNon').addEventListener('click', () => { ajoutPiece = false; ouvChoisie = null; maj(); });
       return;
     }

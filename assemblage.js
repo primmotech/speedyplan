@@ -2,6 +2,7 @@
 // Fonctions pures (testables avec Node) + dessin SVG du plan d'ensemble.
 import { analyser } from './geometry.js';
 import { contourExterieur, listeOuvertures } from './plan.js';
+import { origineTremie, geomEtage, polygoneTremie, polygoneTremieEtage, refTremie, estRefTremie, indexTremie } from './tremie.js';
 
 const D2R = Math.PI / 180;
 const r2 = (n) => Math.round(n * 100) / 100;
@@ -12,7 +13,7 @@ const FONT = 'font-family="system-ui,sans-serif"';
 export function salles(etat) {
   const courante = {
     piece: etat.piece, entree: etat.entree, ouvertures: etat.ouvertures, nbOuv: etat.nbOuv,
-    epaisseurs: etat.epaisseurs, hauteurs: etat.hauteurs, lien: etat.lien || null, nom: etat.nom || '',
+    epaisseurs: etat.epaisseurs, hauteurs: etat.hauteurs, lien: etat.lien || null, nom: etat.nom || '', tremies: etat.tremies || [],
   };
   return [...(etat.pieces || []), courante];
 }
@@ -64,6 +65,16 @@ export function poses(sl) {
     const parent = calc(lien.de);
     if (!parent) return null;
     const X = sl[lien.de];
+    if (estRefTremie(lien.ouv)) {
+      // Étage ou cave : on part du coin de la trémie pour situer le coin de départ de la pièce.
+      const tr = (X.tremies || [])[indexTremie(lien.ouv)];
+      if (!tr) return null;
+      const og = origineTremie(X, tr), ge = geomEtage(Y, lien);
+      if (!og || !ge) return null;
+      const phi = og.cap + (lien.angle || 0) * D2R, cs = Math.cos(phi), sn = Math.sin(phi);
+      const Rv = { x: cs * ge.v.x - sn * ge.v.y, y: sn * ge.v.x + cs * ge.v.y };
+      return (res[j] = COMPOSE(parent, { c: cs, s: sn, tx: og.T0.x - Rv.x, ty: og.T0.y - Rv.y }));
+    }
     const ov = ouvertureDe(X, lien.ouv);
     if (!ov || X.piece.murs.length < 3) return null;
     const { p, u, n } = repere(X, ov.mur);
@@ -97,6 +108,21 @@ export function rotationDeg(sl, j) {
     courant = ang;
   }
   return ang * 180 / Math.PI;
+}
+
+/** Étage de chaque pièce : 0 = niveau de départ, +1 par trémie de plafond franchie, −1 par trémie de sol (cave). */
+export function etagesSalles(sl) {
+  const res = new Array(sl.length).fill(null);
+  const calc = (j, garde = 0) => {
+    if (res[j] != null) return res[j];
+    const l = sl[j] && sl[j].lien;
+    if (!l || garde > 50 || !sl[l.de]) return (res[j] = 0);
+    let e = calc(l.de, garde + 1);
+    if (estRefTremie(l.ouv)) { const t = (sl[l.de].tremies || [])[indexTremie(l.ouv)]; e += t && t.sens === 'sol' ? -1 : 1; }
+    return (res[j] = e);
+  };
+  sl.forEach((_, j) => calc(j));
+  return res;
 }
 
 /** Contours intérieurs (repère global) de chaque pièce. */
@@ -145,9 +171,11 @@ export function seChevauchent(A, B) {
 /** Couples de pièces qui se chevauchent : [[a, b], …] avec a < b. */
 export function chevauchements(sl, ps = poses(sl)) {
   const poly = polygones(sl, ps);
+  const et = etagesSalles(sl);
   const res = [];
   for (let a = 0; a < sl.length; a++) {
     for (let b = a + 1; b < sl.length; b++) {
+      if (et[a] !== et[b]) continue; // des pièces d'étages différents peuvent se superposer
       if (poly[a] && poly[b] && seChevauchent(poly[a], poly[b])) res.push([a, b]);
     }
   }
@@ -160,7 +188,7 @@ export function chevauchements(sl, ps = poses(sl)) {
  */
 export function corriger(sl, b) {
   const Y = sl[b];
-  if (!Y || !Y.lien) return null;
+  if (!Y || !Y.lien || estRefTremie(Y.lien.ouv)) return null;
   const X = sl[Y.lien.de];
   const ov = X && ouvertureDe(X, Y.lien.ouv);
   if (!ov) return null;
@@ -202,7 +230,9 @@ export function alignements(sl, ps, j) {
   const res = { auto: [], alertes: [] };
   const Y = sl[j];
   if (!Y || !ps[j] || !Y.piece.ferme || Y.piece.murs.length < 3) return res;
+  const et = etagesSalles(sl);
   for (let i = 0; i < j; i++) {
+    if (et[i] !== et[j]) continue;
     const X = sl[i];
     if (!ps[i] || !X.piece.ferme || X.piece.murs.length < 3) continue;
     const meilleurs = new Map();
@@ -237,7 +267,7 @@ export function aligner(sl, j) {
   const ps = poses(sl);
   const rap = alignements(sl, ps, j);
   const Y = sl[j];
-  if (!Y || !Y.lien || !rap.auto.length) return { ...rap, decalage: null, conflit: false };
+  if (!Y || !Y.lien || estRefTremie(Y.lien.ouv) || !rap.auto.length) return { ...rap, decalage: null, conflit: false };
   const X = sl[Y.lien.de], ov = X && ouvertureDe(X, Y.lien.ouv);
   if (!ov) return { ...rap, decalage: null, conflit: false };
   const { u, n } = repere(X, ov.mur);
@@ -272,6 +302,10 @@ export function ouvertureLibres(sl) {
     if (!s.lien && s.entree && s.entree.porte.largeur > 0 && s.entree.porte.distanceCoinGauche != null) {
       res.push({ salle: j, ref: 'entree', libre: !prises.has(`${j}:entree`), o: { type: 'porte', mur: 0, ...s.entree.porte } });
     }
+    (s.tremies || []).forEach((t, k) => {
+      if (!t.contour || !t.contour.ferme || t.contour.murs.length < 3 || t.coin == null) return;
+      res.push({ salle: j, ref: refTremie(k), libre: !prises.has(`${j}:${refTremie(k)}`), tremie: true, tr: t });
+    });
     (s.ouvertures || []).forEach((o, k) => {
       if (o.type !== 'porte' && o.type !== 'ouverture') return;
       if (!(o.largeur > 0) || o.distanceCoinGauche == null || o.mur >= s.piece.murs.length) return;
@@ -314,10 +348,11 @@ export function planEnsembleSVG(etat, opt = {}) {
   const poly = polygones(sl, ps);
   const bad = new Set(chevauchements(sl, ps).flat());
   const libres = opt.selection ? ouvertureLibres(sl) : [];
+  const et = etagesSalles(sl);
   const tous = [];
   let svg = '';
   const exts = sl.map((s, j) => {
-    if (!poly[j]) return null;
+    if (!poly[j] || (opt.niveau != null && et[j] !== opt.niveau)) return null;
     const ep = (i) => epMur(s, i);
     const n = s.piece.murs.length;
     const loc = analyser(s.piece.murs, true).pts.slice(0, n);
@@ -335,7 +370,7 @@ export function planEnsembleSVG(etat, opt = {}) {
   const P = (p) => `${r2(p.x)},${r2(p.y)}`;
 
   sl.forEach((s, j) => {
-    if (!poly[j]) return;
+    if (!exts[j]) return;
     const mal = bad.has(j);
     const choisie = opt.pieceChoisie === j;
     svg += `<polygon data-piece="${j}" points="${exts[j].map(P).join(' ')}" fill="rgba(76,194,255,.30)" stroke="${choisie ? '#f0b429' : 'none'}" stroke-width="${r2(trait * 2.5)}" style="cursor:pointer"/>`;
@@ -353,7 +388,7 @@ export function planEnsembleSVG(etat, opt = {}) {
 
   // Ouvertures de chaque pièce (la porte d'entrée de Pièce n>1 est celle de la pièce d'origine : on ne la redessine pas).
   sl.forEach((s, j) => {
-    if (!poly[j]) return;
+    if (!exts[j]) return;
     const n = s.piece.murs.length;
     const liste = listeOuvertures(vue(etat, s), n);
     liste.forEach(({ o, mur }) => {
@@ -382,6 +417,31 @@ export function planEnsembleSVG(etat, opt = {}) {
         }
       }
     });
+  });
+
+  // Trémies : celles de chaque pièce du niveau, et celle par laquelle on est monté (ou descendu) pour y arriver.
+  sl.forEach((s, j) => {
+    if (!exts[j]) return;
+    const dessiner = (pl, texte, ref, libre) => {
+      if (!pl) return;
+      const g = pl.map((p) => appliquer(ps[j], p));
+      svg += `<polygon points="${g.map(P).join(' ')}" fill="rgba(199,146,234,.28)" stroke="#c792ea" stroke-width="${r2(trait * 2)}" stroke-dasharray="${r2(trait * 6)} ${r2(trait * 4)}" pointer-events="none"/>`;
+      const cx = g.reduce((q, p) => q + p.x, 0) / g.length, cy = g.reduce((q, p) => q + p.y, 0) / g.length;
+      svg += `<text x="${r2(cx)}" y="${r2(cy + police * 0.3)}" fill="#c792ea" font-size="${r2(police * 0.85)}" font-weight="700" text-anchor="middle" pointer-events="none" ${FONT}>${texte}</text>`;
+      if (ref != null && libre) {
+        const id = `${j}:${ref}`, choisi = opt.choisi === id;
+        svg += `<circle data-ref="${id}" cx="${r2(cx)}" cy="${r2(cy)}" r="${r2(police * (choisi ? 1.9 : 1.5))}" fill="${choisi ? '#ff6b6b' : 'rgba(255,107,107,.25)'}" stroke="#ff6b6b" stroke-width="${r2(trait * 1.6)}" style="cursor:pointer"/>`;
+      }
+    };
+    (s.tremies || []).forEach((t, k) => {
+      const pl = polygoneTremie(s, t);
+      const lib = libres.find((x) => x.salle === j && x.ref === refTremie(k));
+      dessiner(pl, t.sens === 'sol' ? '▼ trémie' : '▲ trémie', refTremie(k), opt.selection && lib && lib.libre);
+    });
+    if (s.lien && estRefTremie(s.lien.ouv) && sl[s.lien.de]) {
+      const t = (sl[s.lien.de].tremies || [])[indexTremie(s.lien.ouv)];
+      if (t) dessiner(polygoneTremieEtage(s, s.lien, t), t.sens === 'sol' ? '▲ trémie' : '▼ trémie', null, false);
+    }
   });
 
   // Flèche du nord (repère de la pièce 1 : nord = (sin α, cos α), α = direction visée vers la porte).
