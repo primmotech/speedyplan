@@ -94,11 +94,11 @@ const champ = (label, k, opts = '') =>
  * Écran de mesure : un dessin avec une flèche rouge, un champ, rien d'autre.
  * `dessin()` renvoie le SVG ; il est redessiné à chaque saisie.
  */
-function ecranMesure({ aide, dessin, corps, apres }) {
+function ecranMesure({ aide, dessin, corps, apres, sansCadre = false }) {
   app.innerHTML = `
     <div class="plan" id="dessin"></div>
     <p class="aide">${aide}</p>
-    <div class="carte">${corps}</div>`;
+    <div class="${sansCadre ? 'hors' : 'carte'}">${corps}</div>`;
   const maj = () => { $('#dessin').innerHTML = dessin(); apres && apres(); };
   lier(app, maj);
   maj();
@@ -219,10 +219,10 @@ function etapeBoussole() {
     <div class="carte">
       <div class="gros" id="cap">—</div>
       <p class="centre" id="capNom">Boussole éteinte</p>
-      <div class="lignes">
-        <button id="bDem" type="button" class="sec">Activer la boussole</button>
-        <button id="bFige" type="button" disabled>Figer la valeur</button>
-      </div>
+    </div>
+    <div class="lignes" style="margin-bottom:12px">
+      <button id="bDem" type="button" class="sec">Activer la boussole</button>
+      <button id="bFige" type="button" disabled>Figer la valeur</button>
     </div>
     <div class="carte">
       ${champ('Ou saisir la direction visée à la main (°)', 'azimut', 'num')}
@@ -345,6 +345,7 @@ function etapeVitrage() {
 
 function etapeOuverture() {
   ecranMesure({
+    sansCadre: true,
     aide: 'Comment s\'ouvre la porte ? Charnières vues de l\'intérieur, en regardant la porte.',
     dessin: () => porteOuverture(porte()),
     corps: `
@@ -662,6 +663,7 @@ function etapeModeOuv(o) {
         <div class="choix">${bouton(ou, 'interieur', 'Vers l\'intérieur')}${bouton(ou, 'exterieur', 'Vers l\'extérieur')}</div>
       </div>`;
   ecranMesure({
+    sansCadre: true,
     aide: porteT ? 'Comment s\'ouvre la porte ?' : 'Comment s\'ouvre la fenêtre ? Charnières vues de l\'intérieur, en regardant le mur.',
     dessin: () => (porteT ? ouvertureHaut(o) : ouvFace('mode', o)),
     corps,

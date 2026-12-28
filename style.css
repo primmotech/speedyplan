@@ -84,3 +84,5 @@ input:focus, select:focus { outline: 2px solid var(--accent); border-color: var(
 .types { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 8px; }
 .types button { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 4px; min-height: 0; height: auto; background: var(--carte2); color: var(--texte); border: 1px solid var(--bord); font-size: 13px; }
 .types button.on { border-color: var(--accent); background: var(--accent-fonce); }
+.hors { margin-bottom: 12px; }
+.hors label { margin-top: 4px; }
