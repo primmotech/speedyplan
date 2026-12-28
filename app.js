@@ -1416,7 +1416,8 @@ function indexEtape(cible) {
   const trouve = (t) => Math.max(0, P.findIndex((e) => e.t === t));
   if (!cible) return 0;
   if (cible.type === 'mur') return trouve('Murs');
-  if (cible.type === 'entree') return trouve('Position de la porte');
+  if (cible.type === 'tremies') return trouve('Trémies');
+  if (cible.type === 'entree') return trouve(etat.lien && estRefTremie(etat.lien.ouv) ? 'Départ depuis la trémie' : 'Position de la porte');
   const o = cible.o;
   const liste = etat.ouvertures.filter((x) => x.mur === o.mur);
   return trouve(`Mur ${o.mur + 1} · ${o.type ? LIBELLE[o.type] : 'Ouverture'} ${liste.indexOf(o) + 1}/${liste.length} · type`);
@@ -1478,11 +1479,11 @@ function carteSelection(sl) {
   if (murChoisi == null) {
     return `<div class="carte"><p class="resume centre"><b>« ${nom} »</b> : quel mur voulez-vous modifier ?</p>
       <div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:center">${S.piece.murs.map((m, i) => `<button type="button" class="sec" data-mur="${i}" style="width:auto;padding:10px 14px">Mur ${i + 1} · ${fmt(m.longueur)} cm</button>`).join('')}</div>
-      <div class="lignes" style="margin-top:12px"><button id="bModif" type="button" class="sec">Reprendre la pièce depuis le début</button></div></div>`;
+      <div class="lignes" style="margin-top:12px;flex-direction:column;gap:8px"><button id="bTrem" type="button" style="flex:none">Les trémies de la pièce${(S.tremies || []).length ? ' (' + S.tremies.length + ')' : ''}</button><button id="bModif" type="button" class="sec" style="flex:none">Reprendre la pièce depuis le début</button></div></div>`;
   }
   const el = [`<button type="button" style="flex:none" data-elem="mur">Le mur ${murChoisi + 1} lui-même (longueur, angle)</button>`];
   if (murChoisi === 0) {
-    const lib = S.lien ? `L'ouverture partagée avec « ${esc(nomP(S.lien.de))} »` : 'La porte d\'entrée';
+    const lib = S.lien ? (estRefTremie(S.lien.ouv) ? `Le départ depuis la trémie de « ${esc(nomP(S.lien.de))} »` : `L'ouverture partagée avec « ${esc(nomP(S.lien.de))} »`) : 'La porte d\'entrée';
     el.push(`<button type="button" style="flex:none" data-elem="entree">${lib}</button>`);
   }
   const surMur = S.ouvertures.map((o, idx) => ({ o, idx })).filter((x) => x.o.mur === murChoisi);
@@ -1550,6 +1551,8 @@ function etapePieces() {
       ${BOUTONS_FICHIER}
       <div class="lignes"><button id="bAjout" type="button"${pieceChoisie != null ? ' class="sec"' : ''}>Ajouter une pièce</button></div>`;
     lierFichier();
+    const bt = $('#bTrem');
+    if (bt) bt.addEventListener('click', () => modifierPiece(pieceChoisie, { type: 'tremies' }));
     const bm = $('#bModif');
     if (bm) bm.addEventListener('click', () => modifierPiece(pieceChoisie));
     zone.querySelectorAll('[data-mur]').forEach((b) => b.addEventListener('click', () => { murChoisi = Number(b.dataset.mur); maj(); }));
