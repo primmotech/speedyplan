@@ -123,12 +123,24 @@ function etapeAdresse() {
 
 // ---------- 2. Boussole ----------
 let capux = null; // écouteurs de la boussole
+let capteur = null; // capteur Generic Sensor (Android / Chrome)
 let lisse = null;
 function arreterBoussole() {
-  if (!capux) return;
-  window.removeEventListener('deviceorientationabsolute', capux, true);
-  window.removeEventListener('deviceorientation', capux, true);
-  capux = null; lisse = null;
+  if (capux) {
+    window.removeEventListener('deviceorientationabsolute', capux, true);
+    window.removeEventListener('deviceorientation', capux, true);
+  }
+  if (capteur) { try { capteur.stop(); } catch { /* déjà arrêté */ } }
+  capux = null; capteur = null; lisse = null;
+}
+
+/** Cap (0–359°, nord = 0) à partir du quaternion [x,y,z,w] d'un AbsoluteOrientationSensor. */
+function capDepuisQuaternion([x, y, z, w]) {
+  // Direction du dos du téléphone (-Z) et du haut (+Y) dans le repère terrestre (x est, y nord, z haut).
+  const dos = { e: -2 * (x * z + w * y), n: -2 * (y * z - w * x), h: -(1 - 2 * (x * x + y * y)) };
+  const haut = { e: 2 * (x * y - w * z), n: 1 - 2 * (x * x + z * z) };
+  const v = Math.hypot(dos.e, dos.n) > 0.5 ? dos : haut; // téléphone droit : le dos ; à plat : le haut
+  return norm360(Math.atan2(v.e, v.n) * 180 / Math.PI);
 }
 
 function texteFacade() {
@@ -160,6 +172,26 @@ function etapeBoussole() {
   const champAz = $('[data-k="azimut"]');
   lier(app, () => { if (etat.azimut != null) etat.azimut = norm360(etat.azimut); maj(); });
   let courant = null;
+  const diag = { absolu: 0, relatif: 0, sansCap: 0, erreur: '' };
+  const afficher = (cap) => {
+    // Lissage circulaire pour stabiliser l'affichage.
+    const r = cap * Math.PI / 180;
+    lisse = lisse ? { x: lisse.x * 0.8 + Math.cos(r) * 0.2, y: lisse.y * 0.8 + Math.sin(r) * 0.2 } : { x: Math.cos(r), y: Math.sin(r) };
+    courant = norm360(Math.atan2(lisse.y, lisse.x) * 180 / Math.PI);
+    $('#cap').textContent = `${Math.round(courant)}°`;
+    $('#capNom').textContent = nomCardinal(courant);
+    $('#bFige').disabled = false;
+  };
+  const explication = () => {
+    const ios = /iPhone|iPad|iPod/.test(navigator.userAgent);
+    let t = 'La boussole ne répond pas. ';
+    if (!window.isSecureContext) t += 'La page doit être ouverte en https. ';
+    else if (diag.erreur) t += `(${diag.erreur}) `;
+    else if (diag.relatif && !diag.absolu && !ios) t += 'Ce navigateur ne donne que l\'orientation relative : essayez avec Chrome. ';
+    else if (ios) t += 'Réglages › Safari › « Mouvement et orientation » doit être activé. ';
+    else t += 'Autorisez « Capteurs de mouvement » pour ce site (Chrome : cadenas › Autorisations) ou ouvrez-le dans Chrome. ';
+    return t + 'Vous pouvez saisir la valeur à la main ci-dessous.';
+  };
   $('#bDem').addEventListener('click', async () => {
     try {
       if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
@@ -167,29 +199,35 @@ function etapeBoussole() {
         if (rep !== 'granted') throw new Error('refusé');
       }
     } catch {
-      $('#capNom').textContent = 'Accès à la boussole refusé : saisissez la valeur à la main.';
+      $('#capNom').textContent = 'Accès à la boussole refusé : autorisez « Mouvement et orientation » ou saisissez la valeur à la main.';
       return;
     }
     arreterBoussole();
+    courant = null;
     $('#capNom').textContent = 'Recherche du capteur…';
     capux = (e) => {
       let cap = null;
       if (typeof e.webkitCompassHeading === 'number') cap = e.webkitCompassHeading;
       else if (e.alpha != null && (e.absolute || e.type === 'deviceorientationabsolute')) cap = capDepuisOrientation(e.alpha, e.beta ?? 0, e.gamma ?? 0);
-      if (cap == null) return;
-      // Lissage circulaire pour stabiliser l'affichage.
-      const r = cap * Math.PI / 180;
-      lisse = lisse ? { x: lisse.x * 0.8 + Math.cos(r) * 0.2, y: lisse.y * 0.8 + Math.sin(r) * 0.2 } : { x: Math.cos(r), y: Math.sin(r) };
-      courant = norm360(Math.atan2(lisse.y, lisse.x) * 180 / Math.PI);
-      $('#cap').textContent = `${Math.round(courant)}°`;
-      $('#capNom').textContent = nomCardinal(courant);
-      $('#bFige').disabled = false;
+      if (e.type === 'deviceorientationabsolute') diag.absolu++; else if (e.alpha != null) diag.relatif++;
+      if (cap == null) { diag.sansCap++; return; }
+      afficher(cap);
     };
     window.addEventListener('deviceorientationabsolute', capux, true);
     window.addEventListener('deviceorientation', capux, true);
+    // Seconde méthode (Chrome Android) si les événements classiques ne donnent rien.
     setTimeout(() => {
-      if (courant == null && capux) $('#capNom').textContent = 'Aucun capteur détecté : saisissez la valeur à la main.';
-    }, 2500);
+      if (courant != null || !capux || capteur || typeof AbsoluteOrientationSensor === 'undefined') return;
+      try {
+        capteur = new AbsoluteOrientationSensor({ frequency: 30, referenceFrame: 'device' });
+        capteur.addEventListener('reading', () => { if (capteur && capteur.quaternion) afficher(capDepuisQuaternion(capteur.quaternion)); });
+        capteur.addEventListener('error', (ev) => { diag.erreur = ev.error && ev.error.name ? ev.error.name : 'capteur'; });
+        capteur.start();
+      } catch (err) { diag.erreur = err.name || 'capteur'; }
+    }, 1200);
+    setTimeout(() => {
+      if (courant == null && (capux || capteur)) $('#capNom').textContent = explication();
+    }, 3500);
   });
   $('#bFige').addEventListener('click', () => {
     if (courant == null) return;
