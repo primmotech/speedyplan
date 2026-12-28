@@ -491,6 +491,17 @@ function etapeMurs() {
   });
   $('#bSvg').addEventListener('click', () => telecharger('svg'));
   $('#bPng').addEventListener('click', () => telecharger('png'));
+  if (etat.lien && !etat.piece.murs.length) {
+    // Pièce reliée : le mur 1 est le mur partagé, déjà mesuré depuis l'autre pièce.
+    const X = salles(etat)[etat.lien.de];
+    const o = X && X.ouvertures[etat.lien.ouv];
+    const m = o && X.piece.murs[o.mur];
+    if (m && m.longueur > 0) {
+      nL.value = String(m.longueur);
+      majMurs();
+      $('#nL').insertAdjacentHTML('afterend', '<p id="noteRepris" class="aide" style="margin:4px 0 0">Reprise de la mesure faite depuis l\'autre pièce : corrigez-la si besoin.</p>');
+    }
+  }
   if (!etat.piece.ferme) nL.focus();
 }
 
@@ -504,6 +515,8 @@ function ajouter(dernier) {
   if (!(L > 0)) { $('#nL').focus(); return; }
   if (!(A > 0 && A < 360)) { $('#nA').focus(); return; }
   etat.piece.murs.push({ longueur: L, angle: A });
+  const note = $('#noteRepris');
+  if (note) note.remove();
   if (dernier) etat.piece.ferme = true;
   sauver();
   $('#nL').value = '';
