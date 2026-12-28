@@ -8,8 +8,8 @@ import { analyser, sommets, nomCardinal, orientationFacade } from './geometry.js
 import { fleche, texteRouge, ROUGE } from './dessins.js';
 
 const D2R = Math.PI / 180;
-const SOMBRE = { fond: 'none', mur: '#4cc2ff', remplissage: 'rgba(76,194,255,.10)', texte: '#e6edf3', doux: '#8b9bab', porte: '#f0b429', fenetre: '#7fd6ff', erreur: '#ff6b6b', ok: '#3fb97f' };
-const CLAIR = { fond: '#ffffff', mur: '#111111', remplissage: 'rgba(0,0,0,.05)', texte: '#111111', doux: '#555555', porte: '#b36b00', fenetre: '#0277bd', erreur: '#c62828', ok: '#2e7d32' };
+const SOMBRE = { fond: 'none', mur: '#4cc2ff', remplissage: 'rgba(76,194,255,.10)', texte: '#e6edf3', doux: '#8b9bab', porte: '#f0b429', fenetre: '#7fd6ff', erreur: '#ff6b6b', ok: '#3fb97f', bande: 'rgba(76,194,255,.28)' };
+const CLAIR = { fond: '#ffffff', mur: '#111111', remplissage: 'rgba(0,0,0,.05)', texte: '#111111', doux: '#555555', porte: '#b36b00', fenetre: '#0277bd', erreur: '#c62828', ok: '#2e7d32', bande: 'rgba(0,0,0,.20)' };
 
 export const fmt = (n) => Number((+n).toFixed(1)).toLocaleString('fr-FR');
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -37,12 +37,22 @@ export function legende(etat) {
   const nb = (t) => (etat.ouvertures || []).filter((o) => o.type === t).length;
   const plus = [nb('porte') && `${nb('porte')} autre(s) porte(s)`, nb('fenetre') && `${nb('fenetre')} fenêtre(s)`, nb('ouverture') && `${nb('ouverture')} ouverture(s) libre(s)`].filter(Boolean);
   if (plus.length) lignes.push('Autres ouvertures : ' + plus.join(', '));
+  const eps = [...new Set(Object.values(etat.epaisseurs || {}).filter((v) => v > 0))];
+  if (eps.length) lignes.push('Épaisseur des murs : ' + eps.map(fmt).join(' / ') + ' cm');
+  const hs = Object.values(etat.hauteurs || {});
+  if (hs.length) {
+    const cst = [...new Set(hs.filter((h) => h.constante !== false && h.valeur > 0).map((h) => h.valeur))];
+    const nbVar = hs.filter((h) => h.constante === false).length;
+    const txt = [cst.length && 'hauteur ' + cst.map(fmt).join(' / ') + ' cm', nbVar && nbVar + ' mur(s) à hauteur variable'].filter(Boolean).join(', ');
+    if (txt) lignes.push('Murs : ' + txt);
+  }
   return lignes;
 }
 
 /**
  * opt.clair      : fond blanc (export)
  * opt.legende    : lignes de texte sous le dessin
+ * opt.mesureEp    : {valeur} épaisseur du mur actif en cours de saisie (flèches rouges sur la bande du mur)
  * opt.murActif   : numéro (0, 1, …) d'un mur à mettre en évidence en rouge, avec son coin gauche
  * opt.mesure     : {focus:'longueur'|'angle', longueur, angle} : mur en cours de saisie, valeur à mesurer en rouge
  * opt.fermeture  : murs proposés par la fermeture automatique, dessinés en fantôme
@@ -58,6 +68,10 @@ export function planSVG(etat, opt = {}) {
   const me = !ferme && !fant && opt.mesure ? opt.mesure : null;
   const n = murs.length;
   const ouvs = listeOuvertures(etat, n);
+  // Épaisseur des murs : bande autour du contour intérieur (le contour mesuré est intérieur).
+  const epTab = etat.epaisseurs || {};
+  const ep = (i) => (opt.mesureEp && i === opt.murActif ? (opt.mesureEp.valeur > 0 ? opt.mesureEp.valeur : 20) : (epTab[i] > 0 ? epTab[i] : 0));
+  const avecBande = ferme && n >= 3 && Array.from({ length: n }, (_, i) => ep(i)).some((v) => v > 0);
 
   if (!n && !me && !avecPorte) {
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 120"><text x="150" y="64" fill="${c.doux}" font-size="13" text-anchor="middle" ${FONT}>Le dessin se construit au fil des mesures</text></svg>`;
@@ -65,6 +79,7 @@ export function planSVG(etat, opt = {}) {
 
   const a = analyser(murs, ferme);
   const pts = a.pts;
+  const exterieur = avecBande ? contourExterieur(pts.slice(0, n), ep) : null;
 
   // Mur en cours de mesure : flèche rouge (longueur) ou arc rouge (angle).
   let rouge = null;
@@ -95,7 +110,7 @@ export function planSVG(etat, opt = {}) {
   };
 
   // Emprise du dessin.
-  const tous = [...pts, ...(rouge ? [rouge.q, ...(rouge.suite ? [rouge.suite] : [])] : []), ...(fantPts || [])];
+  const tous = [...pts, ...(exterieur || []), ...(rouge ? [rouge.q, ...(rouge.suite ? [rouge.suite] : [])] : []), ...(fantPts || [])];
   const xs = tous.map((p) => p.x), ys = tous.map((p) => p.y);
   for (const { o, mur } of ouvs) {
     const e = bouts(mur);
@@ -118,7 +133,18 @@ export function planSVG(etat, opt = {}) {
   const vbX = minX, vbY = minY, vbW = maxX - minX, hauteur = maxY - minY, vbH = hauteur + hLeg;
   const trait = taille / 160;
   const P = (p) => `${r(p.x)},${r(p.y)}`;
+  const P_ = P;
   let svg = '';
+
+  // Bande des murs (entre le contour intérieur et le contour extérieur).
+  if (exterieur) {
+    const poly = (P) => P.map((p, i) => (i ? 'L' : 'M') + P_(p)).join(' ') + ' Z';
+    svg += `<path d="${poly(exterieur)} ${poly(pts.slice(0, n))}" fill="${c.bande}" fill-rule="evenodd" stroke="${c.mur}" stroke-width="${r(trait * 0.7)}" stroke-linejoin="round"/>`;
+    if (opt.mesureEp && opt.murActif != null && opt.murActif < n) {
+      const i = opt.murActif, j = (i + 1) % n;
+      svg += `<polygon points="${[pts[i], pts[i + 1], exterieur[j], exterieur[i]].map(P_).join(' ')}" fill="${ROUGE}" fill-opacity=".45"/>`;
+    }
+  }
 
   // Contour réel.
   const chemin = a.contour.map((p, i) => (i ? 'L' : 'M') + P(p)).join(' ') + (ferme ? ' Z' : '');
@@ -131,7 +157,18 @@ export function planSVG(etat, opt = {}) {
     svg += `<circle cx="${r(p.x)}" cy="${r(p.y)}" r="${r(trait * 3.4)}" fill="${ROUGE}"/>`;
     const L = Math.hypot(q.x - p.x, q.y - p.y) || 1;
     const nx = (q.y - p.y) / L, ny = -(q.x - p.x) / L; // vers l'extérieur
-    svg += texteRouge((p.x + q.x) / 2 + nx * police * 3.4, (p.y + q.y) / 2 + ny * police * 3.4 + police * 0.4, `Mur ${opt.murActif + 1}`, 'middle', r(police * 1.3));
+    if (!opt.mesureEp) svg += texteRouge((p.x + q.x) / 2 + nx * (police * 3.4 + ep(opt.murActif)), (p.y + q.y) / 2 + ny * (police * 3.4 + ep(opt.murActif)) + police * 0.4, `Mur ${opt.murActif + 1}`, 'middle', r(police * 1.3));
+    if (opt.mesureEp) {
+      const t = ep(opt.murActif), M = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 }, g = police * 3.2, tete = r(police * 0.9);
+      const pointe = (x1, y1, x2, y2) => {
+        const ux = (x2 - x1) / (Math.hypot(x2 - x1, y2 - y1) || 1), uy = (y2 - y1) / (Math.hypot(x2 - x1, y2 - y1) || 1);
+        return `<line x1="${r(x1)}" y1="${r(y1)}" x2="${r(x2 - ux * tete * 0.5)}" y2="${r(y2 - uy * tete * 0.5)}" stroke="${ROUGE}" stroke-width="${r(trait * 1.8)}"/>`
+          + `<polygon points="${r(x2)},${r(y2)} ${r(x2 - ux * tete - uy * tete * 0.5)},${r(y2 - uy * tete + ux * tete * 0.5)} ${r(x2 - ux * tete + uy * tete * 0.5)},${r(y2 - uy * tete - ux * tete * 0.5)}" fill="${ROUGE}"/>`;
+      };
+      svg += pointe(M.x + nx * (t + g), M.y + ny * (t + g), M.x + nx * t, M.y + ny * t);
+      svg += pointe(M.x - nx * g, M.y - ny * g, M.x, M.y);
+      svg += texteRouge(M.x + nx * (t + g + police * 1.5), M.y + ny * (t + g + police * 1.5) + police * 0.4, opt.mesureEp.valeur > 0 ? `e = ${fmt(opt.mesureEp.valeur)} cm` : 'e = ? cm', 'middle', r(police * 1.05));
+    }
     svg += texteRouge(p.x - nx * police * 0.2 + (p.x - q.x) / L * police * 1.2, p.y - ny * police * 0.2 + (p.y - q.y) / L * police * 1.2 + nx * 0, 'coin gauche', 'middle', r(police * 0.8));
   }
 
@@ -177,7 +214,7 @@ export function planSVG(etat, opt = {}) {
   let cap = 0;
   for (let i = 0; i < n; i++) {
     const p = pts[i], q = pts[i + 1];
-    if (Math.hypot(q.x - p.x, q.y - p.y) > 0.01) svg += etiquette(p, q, fmt(murs[i].longueur), police, c.texte, 600, false);
+    if (Math.hypot(q.x - p.x, q.y - p.y) > 0.01) svg += etiquette(p, q, fmt(murs[i].longueur), police, c.texte, 600, police * 1.15 + ep(i));
     const dernierFerme = ferme && i === n - 1;
     const V = dernierFerme ? pts[0] : q;
     const arriere = Math.atan2(p.y - q.y, p.x - q.x);
@@ -219,11 +256,12 @@ export function planSVG(etat, opt = {}) {
 
 // Cote d'un mur, du côté extérieur (à droite du sens de marche… donc à gauche en sens horaire).
 // Dans le modèle, l'extérieur est à droite du sens de parcours (x,y) → normale (dy, -dx).
-function etiquette(p, q, texte, police, couleur, graisse, _prov) {
+function etiquette(p, q, texte, police, couleur, graisse, decal) {
+  const off = typeof decal === 'number' ? decal : police * 1.15;
   const L = Math.hypot(q.x - p.x, q.y - p.y);
   if (L < 0.01) return '';
   const nx = (q.y - p.y) / L, ny = -(q.x - p.x) / L;
-  const mx = (p.x + q.x) / 2 + nx * police * 1.15, my = (p.y + q.y) / 2 + ny * police * 1.15;
+  const mx = (p.x + q.x) / 2 + nx * off, my = (p.y + q.y) / 2 + ny * off;
   return `<text x="${r(mx)}" y="${r(my)}" fill="${couleur}" font-size="${r(police)}" text-anchor="middle" dominant-baseline="middle" ${FONT} font-weight="${graisse}">${texte}</text>`;
 }
 
@@ -350,4 +388,25 @@ function ouvertureSVG(o, p, q, c, trait, police) {
     s += `<text x="${r(m.x)}" y="${r(m.y)}" fill="${col}" font-size="${r(police * 0.85)}" text-anchor="middle" ${FONT}>${fmt(xg)}</text>`;
   }
   return s;
+}
+
+/** Contour extérieur : chaque mur est décalé vers l'extérieur de son épaisseur ep(i) ; les coins sont des intersections. */
+function contourExterieur(P, ep) {
+  const n = P.length;
+  const u = [], nn = [];
+  for (let i = 0; i < n; i++) {
+    const p = P[i], q = P[(i + 1) % n];
+    const L = Math.hypot(q.x - p.x, q.y - p.y) || 1;
+    u.push({ x: (q.x - p.x) / L, y: (q.y - p.y) / L });
+    nn.push({ x: (q.y - p.y) / L, y: -(q.x - p.x) / L });
+  }
+  return P.map((v, i) => {
+    const a = (i + n - 1) % n, b = i;
+    const A0 = { x: v.x + nn[a].x * ep(a), y: v.y + nn[a].y * ep(a) };
+    const B0 = { x: v.x + nn[b].x * ep(b), y: v.y + nn[b].y * ep(b) };
+    const cr = u[a].x * u[b].y - u[a].y * u[b].x;
+    if (Math.abs(cr) < 1e-6) return B0;
+    const s = ((B0.x - A0.x) * u[b].y - (B0.y - A0.y) * u[b].x) / cr;
+    return { x: A0.x + u[a].x * s, y: A0.y + u[a].y * s };
+  });
 }

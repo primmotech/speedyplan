@@ -21,6 +21,8 @@ const neuf = () => ({
   piece: { murs: [], ferme: false, angleA: 90 },
   ouvertures: [], // autres ouvertures que la porte d'entrée
   nbOuv: {}, // nombre d'ouvertures déclarées par mur
+  epaisseurs: {}, // épaisseur de chaque mur (cm), par numéro de mur
+  hauteurs: {}, // hauteur de chaque mur : {constante, valeur, points:[{x,h}]}
 });
 
 function charger() {
@@ -30,6 +32,8 @@ function charger() {
       const e = fusion(neuf(), s);
       e.ouvertures = Array.isArray(s.ouvertures) ? s.ouvertures : [];
       e.nbOuv = s.nbOuv && typeof s.nbOuv === 'object' ? s.nbOuv : {};
+      e.epaisseurs = s.epaisseurs && typeof s.epaisseurs === 'object' ? s.epaisseurs : {};
+      e.hauteurs = s.hauteurs && typeof s.hauteurs === 'object' ? s.hauteurs : {};
       return e;
     }
   } catch { /* données illisibles : on repart de zéro */ }
@@ -122,7 +126,15 @@ function ctxMur(i, exclu) {
   for (const o of etat.ouvertures) {
     if (o.mur === i && o !== exclu && o.type && o.largeur > 0 && o.distanceCoinGauche != null) ouvs.push(o);
   }
-  return { longueur: m ? m.longueur : undefined, ouvs };
+  return { longueur: m ? m.longueur : undefined, ouvs, hauteur: hauteurPour(i) };
+}
+
+/** Hauteur du mur i pour le dessin : un nombre (constante) ou une liste de points (variable). */
+function hauteurPour(i) {
+  const h = etat.hauteurs[i];
+  if (!h) return 250;
+  if (h.constante === false) return (h.points || []).map((p) => ({ x: p.x, h: p.h }));
+  return h.valeur > 0 ? h.valeur : 250;
 }
 
 // ---------- Parcours ----------
@@ -151,6 +163,8 @@ function parcours() {
       liste.forEach((o, j) => P.push(...etapesOuverture(o, i, j, liste.length)));
     }
   }
+  for (let i = 0; i < n; i++) P.push({ t: `Mur ${i + 1} · épaisseur`, f: () => etapeEpaisseurMurPlan(i) });
+  for (let i = 0; i < n; i++) P.push({ t: `Mur ${i + 1} · hauteur`, f: () => etapeHauteur(i) });
   P.push({ t: 'Plan terminé', f: etapePlanFinal });
   return P;
 }
@@ -718,6 +732,101 @@ function etapesOuverture(o, i, j, total) {
   return E;
 }
 
+// ---------- Épaisseur des murs (sur le plan 2D de la pièce) ----------
+function etapeEpaisseurMurPlan(i) {
+  if (etat.epaisseurs[i] == null) {
+    const ouv = etat.ouvertures.find((o) => o.mur === i && o.epaisseur > 0);
+    const e = (i === 0 ? etat.entree.epaisseurMur : null) ?? (ouv ? ouv.epaisseur : null) ?? (i > 0 ? etat.epaisseurs[i - 1] : null) ?? null;
+    if (e != null) { etat.epaisseurs[i] = e; sauver(); }
+  }
+  ecranMesure({
+    aide: `Mur ${i + 1} (en rouge sur le plan) : mesurez son épaisseur, c'est la flèche rouge. Le plan montre le mur autour de la pièce.`,
+    dessin: () => planSVG(etat, { murActif: i, mesureEp: { valeur: etat.epaisseurs[i] } }),
+    corps: champ('Épaisseur du mur (cm)', `epaisseurs.${i}`, 'num'),
+  });
+}
+
+// ---------- Hauteur des murs ----------
+function etapeHauteur(i) {
+  if (!etat.hauteurs[i]) etat.hauteurs[i] = { constante: true, valeur: 250, points: [] };
+  const h = etat.hauteurs[i];
+  if (!h.points) h.points = [];
+  const L = etat.piece.murs[i].longueur;
+  const ch = (k) => `hauteurs.${i}.${k}`;
+  app.innerHTML = `
+    <div class="plan" id="dessin"></div>
+    <p class="aide">Mur ${i + 1} : la hauteur du mur (du sol au plafond) est-elle la même partout ?</p>
+    <div class="choix" style="margin-bottom:12px">${bouton(ch('constante'), 'true', 'Hauteur constante')}${bouton(ch('constante'), 'false', 'Hauteur variable')}</div>
+    <div id="gConst" class="carte">${champ('Hauteur du mur (cm)', ch('valeur'), 'num plein')}</div>
+    <div id="gVar" hidden>
+      <div class="carte">
+        <p class="aide">Mesurez chaque point où la hauteur change, à partir du premier coin du mur (le coin gauche). N'oubliez pas le dernier coin.</p>
+        <div class="entete-mur"><span></span><span>Distance du 1er coin (cm)</span><span>Hauteur (cm)</span><span></span></div>
+        <div id="lignesH"></div>
+        <div class="grille" style="margin-top:8px">
+          <div><label>Distance (cm)</label><input id="nD" type="text" inputmode="decimal" autocomplete="off"></div>
+          <div><label>Hauteur (cm)</label><input id="nH" type="text" inputmode="decimal" autocomplete="off"></div>
+        </div>
+      </div>
+      <div class="lignes" style="margin-bottom:12px"><button id="bPoint" type="button">Ajouter le point</button></div>
+    </div>`;
+  const nD = $('#nD'), nH = $('#nH');
+  const maj = () => {
+    const variable = h.constante === false;
+    $('#gConst').hidden = variable;
+    $('#gVar').hidden = !variable;
+    $('#dessin').innerHTML = murFace({
+      longueur: L,
+      ouvs: ctxMur(i).ouvs,
+      hauteur: variable ? h.points : (h.valeur > 0 ? h.valeur : 250),
+      mesure: variable ? 'point' : 'hmur',
+      point: variable ? { x: nombre(nD.value), h: nombre(nH.value) } : null,
+    });
+  };
+  const lignes = () => {
+    $('#lignesH').innerHTML = h.points.map((p, k) => `
+      <div class="mur" data-k="${k}">
+        <b>${k + 1}</b>
+        <input data-champ="x" type="text" inputmode="decimal" value="${p.x}">
+        <input data-champ="h" type="text" inputmode="decimal" value="${p.h}">
+        ${k === h.points.length - 1 ? '<button type="button" class="danger" data-sup title="Supprimer ce point">✕</button>' : '<span></span>'}
+      </div>`).join('');
+    $('#lignesH').querySelectorAll('.mur').forEach((ligne) => {
+      const k = +ligne.dataset.k;
+      ligne.querySelectorAll('input').forEach((inp) => inp.addEventListener('input', () => {
+        h.points[k][inp.dataset.champ] = nombre(inp.value) ?? 0;
+        sauver(); maj();
+      }));
+      const sup = ligne.querySelector('[data-sup]');
+      if (sup) sup.addEventListener('click', () => { h.points.pop(); sauver(); lignes(); maj(); });
+    });
+    nD.value = h.points.length ? '' : '0';
+  };
+  const ajoutPoint = () => {
+    const x = nombre(nD.value), hh = nombre(nH.value);
+    if (x == null || x < 0 || x > L) { nD.focus(); return; }
+    if (!(hh > 0)) { nH.focus(); return; }
+    h.points.push({ x, h: hh });
+    sauver();
+    nH.value = '';
+    lignes(); maj();
+    nD.focus();
+  };
+  lier(app, () => {
+    if (h.constante === false && !h.points.length) nD.value = '0';
+    maj();
+  });
+  lignes();
+  maj();
+  nD.addEventListener('input', maj);
+  nH.addEventListener('input', maj);
+  nD.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); nH.focus(); } });
+  nH.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); ajoutPoint(); } });
+  $('#bPoint').addEventListener('click', ajoutPoint);
+  app.querySelectorAll('#gConst input').forEach((inp) => inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); aller(etat.etape + 1); } }));
+  if (h.constante !== false) $('#gConst input').focus();
+}
+
 // ---------- Plan final ----------
 function etapePlanFinal() {
   app.innerHTML = `
@@ -730,8 +839,10 @@ function etapePlanFinal() {
   $('#plan').innerHTML = planSVG(etat);
   const nb = (t) => etat.ouvertures.filter((o) => o.type === t && o.mur < etat.piece.murs.length).length;
   const a = analyser(etat.piece.murs, true);
+  const esc = (t) => String(t).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
   $('#bilan').innerHTML = `<p class="resume">Surface : <b>${fmt(a.aire / 10000)} m²</b> · ${etat.piece.murs.length} murs<br>
-    Ouvertures (en plus de la porte d'entrée) : <b>${nb('porte')}</b> porte(s), <b>${nb('fenetre')}</b> fenêtre(s), <b>${nb('ouverture')}</b> ouverture(s) libre(s)</p>`;
+    Ouvertures (en plus de la porte d'entrée) : <b>${nb('porte')}</b> porte(s), <b>${nb('fenetre')}</b> fenêtre(s), <b>${nb('ouverture')}</b> ouverture(s) libre(s)<br>
+    ${legende(etat).map(esc).join('<br>')}</p>`;
   $('#bSvg').addEventListener('click', () => telecharger('svg'));
   $('#bPng').addEventListener('click', () => telecharger('png'));
 }

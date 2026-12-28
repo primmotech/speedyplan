@@ -29,7 +29,7 @@ const valeur = (v, unite = 'cm') => (v > 0 ? `${fmt(v)} ${unite}` : `? ${unite}`
 const COUL = { porte: C.porte, fenetre: '#7fd6ff', ouverture: '#d9e2ec' };
 const dist = (o) => o.distanceCoinGauche;
 
-const HMUR = 250; // hauteur de base d'un mur, en cm
+const HBASE = 250; // hauteur de base d'un mur, en cm
 const DEF = {
   porte: { largeur: 90, hauteur: 215, allege: 0 },
   ouverture: { largeur: 90, hauteur: 215, allege: 0 },
@@ -95,42 +95,69 @@ function symbole(o, x0, w, yTop, yBot, k) {
   return s;
 }
 
+/** Hauteur du mur à l'abscisse x (cm depuis le premier coin), d'après une liste de points. */
+function hauteurEn(points, x, plat) {
+  if (!points.length) return plat;
+  if (x <= points[0].x) return points[0].h;
+  const dernier = points[points.length - 1];
+  if (x >= dernier.x) return dernier.h;
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1], b = points[i];
+    if (x <= b.x) return b.x === a.x ? b.h : a.h + ((b.h - a.h) * (x - a.x)) / (b.x - a.x);
+  }
+  return dernier.h;
+}
+
 /**
- * Mur vu de face, de l'intérieur, à l'échelle : 250 cm de haut, longueur réelle.
- * ouvs : ouvertures déjà relevées sur ce mur ; courant : celle en cours (dimensions provisoires tant que non mesurées) ;
- * mesure : largeur | hauteur | allege | distance | null (flèche rouge de la valeur en cours).
+ * Mur vu de face, de l'intérieur, à l'échelle (250 cm de haut par défaut) et longueur réelle.
+ * ouvs : ouvertures déjà relevées sur ce mur ; courant : celle en cours (dimensions provisoires tant que non mesurées).
+ * hauteur : nombre (hauteur constante) ou liste de points {x, h} (hauteur variable, x depuis le premier coin).
+ * mesure : largeur | hauteur | allege | distance | hmur | point | null (flèche rouge de la valeur en cours).
+ * point : {x, h} en cours de saisie quand mesure = 'point'.
  */
-export function murFace({ longueur, ouvs = [], courant = null, mesure = null }) {
+export function murFace({ longueur, ouvs = [], courant = null, mesure = null, hauteur = HBASE, point = null }) {
+  const points = Array.isArray(hauteur)
+    ? hauteur.filter((p) => p.x != null && p.h > 0).sort((a, b) => a.x - b.x)
+    : [];
+  const plat = typeof hauteur === 'number' && hauteur > 0 ? hauteur : HBASE;
+  const variable = Array.isArray(hauteur);
   const dc = courant ? dimsOuv(courant) : null;
   const dCur = courant && courant.distanceCoinGauche != null ? courant.distanceCoinGauche : null;
   const L = longueur > 0 ? longueur : Math.max(350, (dCur ?? 0) + (dc ? dc.w : 0) + 120);
+  const hautMax = Math.max(plat, ...points.map((p) => p.h), point && point.h > 0 ? point.h : 0, HBASE * (variable && !points.length ? 1 : 0));
+  const HMUR = hautMax; // le sol est à y = HMUR (y vers le bas)
   const m = 0.14 * Math.max(L, HMUR);
   const W = L + 2 * m;
   const k = W / 300;
   const top = -34 * k, bot = HMUR + 46 * k;
   const R = (n) => r(n);
+  const Y = (h) => HMUR - h;
   let s = `<style>line,rect,path,polyline,polygon,circle,text{vector-effect:non-scaling-stroke}</style>`;
   s += `<defs><pattern id="hachM" width="${R(8 * k)}" height="${R(8 * k)}" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="${R(8 * k)}" stroke="${C.doux}" stroke-width="${R(k)}" opacity=".5" style="vector-effect:none"/></pattern></defs>`;
-  s += `<rect x="0" y="0" width="${R(L)}" height="${HMUR}" fill="url(#hachM)" stroke="${C.mur}" stroke-width="2"/>`;
-  s += `<line x1="${R(-m * 0.7)}" y1="${HMUR}" x2="${R(L + m * 0.7)}" y2="${HMUR}" stroke="${C.mur}" stroke-width="3" stroke-linecap="round"/>`;
-  // Hauteur de base du mur.
-  s += `<line x1="${R(L + m * 0.3)}" y1="0" x2="${R(L + m * 0.3)}" y2="${HMUR}" stroke="${C.doux}" stroke-width="1" stroke-dasharray="3 3"/>`;
-  s += `<text x="${R(L + m * 0.3 + 2 * k)}" y="${R(HMUR / 2)}" fill="${C.doux}" font-size="${R(10 * k)}" text-anchor="start" ${FONT}>${HMUR}</text>`;
+  // Le mur : le dessus suit le profil des hauteurs.
+  const dessus = [{ x: 0, h: hauteurEn(points, 0, plat) }, ...points.filter((p) => p.x > 0 && p.x < L), { x: L, h: hauteurEn(points, L, plat) }];
+  s += `<polygon points="0,${R(HMUR)} ${dessus.map((p) => `${R(p.x)},${R(Y(p.h))}`).join(' ')} ${R(L)},${R(HMUR)}" fill="url(#hachM)" stroke="${C.mur}" stroke-width="2" stroke-linejoin="round"/>`;
+  s += `<line x1="${R(-m * 0.7)}" y1="${R(HMUR)}" x2="${R(L + m * 0.7)}" y2="${R(HMUR)}" stroke="${C.mur}" stroke-width="3" stroke-linecap="round"/>`;
+  // Cote de la hauteur de base (mur à hauteur constante, hors saisie de la hauteur).
+  if (!variable && mesure !== 'hmur') {
+    s += `<line x1="${R(L + m * 0.3)}" y1="${R(Y(plat))}" x2="${R(L + m * 0.3)}" y2="${R(HMUR)}" stroke="${C.doux}" stroke-width="1" stroke-dasharray="3 3"/>`;
+    s += `<text x="${R(L + m * 0.3 + 2 * k)}" y="${R(HMUR - plat / 2)}" fill="${C.doux}" font-size="${R(10 * k)}" text-anchor="start" ${FONT}>${fmt(plat)}</text>`;
+  }
   // Ouvertures déjà relevées.
   for (const o of ouvs) {
     const d = dimsOuv(o);
     const yBot = HMUR - d.allege, yTop = yBot - d.h;
     s += symbole(o, o.distanceCoinGauche, d.w, yTop, yBot, k);
   }
+  const guideH = (xa, xb, y) => `<line x1="${R(xa)}" y1="${R(y)}" x2="${R(xb)}" y2="${R(y)}" stroke="${ROUGE}" stroke-dasharray="3 3"/>`;
+  const guideV = (x, ya, yb) => `<line x1="${R(x)}" y1="${R(ya)}" x2="${R(x)}" y2="${R(yb)}" stroke="${ROUGE}" stroke-dasharray="3 3"/>`;
+  const tx = (x, y, t, anc = 'middle') => texteRouge(x, y, t, anc, R(16 * k));
+  const fl = (x1, y1, x2, y2) => fleche(x1, y1, x2, y2, 3, R(11 * k));
   // Ouverture en cours.
   if (courant) {
     const x0 = dCur != null ? dCur : (L - dc.w) / 2;
     const yBot = HMUR - dc.allege, yTop = yBot - dc.h;
     s += symbole(courant, x0, dc.w, yTop, yBot, k);
-    const guideH = (xa, xb, y) => `<line x1="${R(xa)}" y1="${R(y)}" x2="${R(xb)}" y2="${R(y)}" stroke="${ROUGE}" stroke-dasharray="3 3"/>`;
-    const guideV = (x, ya, yb) => `<line x1="${R(x)}" y1="${R(ya)}" x2="${R(x)}" y2="${R(yb)}" stroke="${ROUGE}" stroke-dasharray="3 3"/>`;
-    const tx = (x, y, t, anc = 'middle') => texteRouge(x, y, t, anc, R(16 * k));
-    const fl = (x1, y1, x2, y2) => fleche(x1, y1, x2, y2, 3, R(11 * k));
     if (mesure === 'largeur') {
       const y = yBot + 15 * k;
       s += guideV(x0, yBot, y + 4 * k) + guideV(x0 + dc.w, yBot, y + 4 * k) + fl(x0, y, x0 + dc.w, y) + tx(x0 + dc.w / 2, y + 23 * k, valeur(courant.largeur));
@@ -151,12 +178,35 @@ export function murFace({ longueur, ouvs = [], courant = null, mesure = null }) 
       s += `<text x="${R(2 * k)}" y="${R(HMUR + 18 * k)}" fill="${C.doux}" font-size="${R(12 * k)}" ${FONT}>coin gauche</text>`;
     }
   }
+  // Hauteur du mur : constante (une flèche) ou variable (points relevés).
+  if (mesure === 'hmur') {
+    const xa = L - 16 * k;
+    const yt = Y(hauteurEn(points, xa, plat));
+    s += fl(xa, yt, xa, HMUR) + tx(xa - 9 * k, (yt + HMUR) / 2 + 5 * k, valeur(typeof hauteur === 'number' ? hauteur : null), 'end');
+  } else if (mesure === 'point') {
+    for (const p of points) {
+      s += `<circle cx="${R(p.x)}" cy="${R(Y(p.h))}" r="${R(3.5 * k)}" fill="${ROUGE}" style="vector-effect:none"/>`;
+      s += texteRouge(p.x, Y(p.h) - 8 * k, fmt(p.h), 'middle', R(12 * k));
+    }
+    s += `<line x1="0" y1="0" x2="0" y2="${HMUR}" stroke="${ROUGE}" stroke-width="2" stroke-dasharray="5 4"/>`;
+    s += `<text x="${R(2 * k)}" y="${R(HMUR + 18 * k)}" fill="${C.doux}" font-size="${R(12 * k)}" ${FONT}>premier coin</text>`;
+    if (point && point.x != null && point.x >= 0) {
+      const yb = HMUR + 14 * k;
+      s += fl(0, yb, point.x, yb) + tx(point.x / 2, yb + 22 * k, valeur(point.x));
+      s += guideV(point.x, HMUR, yb + 2 * k);
+      if (point.h > 0) {
+        const yp = Y(point.h);
+        s += guideV(point.x, yp, HMUR) + `<circle cx="${R(point.x)}" cy="${R(yp)}" r="${R(4 * k)}" fill="${ROUGE}" style="vector-effect:none"/>`;
+        s += texteRouge(point.x, yp - 9 * k, valeur(point.h), 'middle', R(14 * k));
+      }
+    }
+  }
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${R(-m)} ${R(top)} ${R(W)} ${R(bot - top)}" role="img" aria-label="Mur vu de l'intérieur">${s}</svg>`;
 }
 
 /** Compatibilité : mur du contexte + ouverture en cours. */
 export function ouvFace(mesure, o, ctx = {}) {
-  return murFace({ longueur: ctx.longueur, ouvs: ctx.ouvs || [], courant: o, mesure });
+  return murFace({ longueur: ctx.longueur, ouvs: ctx.ouvs || [], courant: o, mesure, hauteur: ctx.hauteur ?? HBASE });
 }
 export const porteFace = (mesure, p, ctx = {}) => ouvFace(mesure, { type: 'porte', mode: 'battante', ...p }, ctx);
 
