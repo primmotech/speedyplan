@@ -328,6 +328,13 @@ function ouvertureSVG(o, p, q, c, trait, police) {
     s += line(from, ya, tip, ya, trait * 1.2);
     const dir = g ? 1 : -1, tl = police * 0.7;
     s += `<polygon points="${P(tip, ya)} ${P(tip + dir * tl, ya - tl * 0.4)} ${P(tip + dir * tl, ya + tl * 0.4)}" fill="${col}"/>`;
+  } else if (type === 'fenetre' && mode === 'double') {
+    const sens = interieur ? 1 : -1, rr = w / 2;
+    for (const [charn, libre, gch] of [[xg, xg + rr, true], [xd, xd - rr, false]]) {
+      const sweep = (gch ? 1 : 0) ^ (sens === 1 ? 0 : 1);
+      s += `<path d="M${P(libre, 0)} A${r(rr)},${r(rr)} 0 0 ${sweep} ${P(charn, sens * rr)} L${P(charn, 0)}" fill="none" stroke="${col}" stroke-width="${r(trait * 0.8)}" stroke-dasharray="${r(trait * 2)} ${r(trait * 1.5)}"/>`;
+      s += line(charn, 0, charn, sens * rr, trait * 1.2);
+    }
   } else if ((type === 'porte' && mode === 'battante') || (type === 'fenetre' && (mode === 'battant' || mode === 'oscillo'))) {
     const sens = interieur || mode === 'oscillo' ? 1 : -1;
     const charn = gauche ? xg : xd, libre = gauche ? xd : xg;

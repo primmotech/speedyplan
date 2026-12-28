@@ -49,8 +49,8 @@ input, select {
   border: 1px solid var(--bord); border-radius: 8px; padding: 10px; min-height: 46px;
 }
 input:focus, select:focus { outline: 2px solid var(--accent); border-color: var(--accent); }
-.choix { display: flex; gap: 8px; }
-.choix button { flex: 1; background: var(--carte2); color: var(--texte); border: 1px solid var(--bord); }
+.choix { display: flex; flex-wrap: wrap; gap: 8px; }
+.choix button { flex: 1 1 45%; background: var(--carte2); color: var(--texte); border: 1px solid var(--bord); }
 .choix button.on { background: var(--accent-fonce); border-color: var(--accent); color: #fff; }
 .coches { display: flex; gap: 14px; flex-wrap: wrap; }
 .coche { display: flex; align-items: center; gap: 8px; color: var(--texte); font-size: 16px; margin: 0; }

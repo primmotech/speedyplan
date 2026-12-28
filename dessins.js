@@ -49,7 +49,12 @@ export function ouvFace(mesure, o) {
     s += `<rect x="${x0}" y="${y0}" width="${w}" height="${h}" fill="${C.fond}" stroke="${col}" stroke-width="4"/>`;
     s += `<rect x="${x0 + 6}" y="${y0 + 6}" width="${w - 12}" height="${h - 12}" fill="${C.verre}" stroke="${col}" stroke-width="1.5"/>`;
     const mode = o.mode || 'fixe';
-    if (mode !== 'fixe') {
+    if (mode === 'double') {
+      const mil = x0 + w / 2;
+      s += `<line x1="${mil}" y1="${y0 + 6}" x2="${mil}" y2="${yb - 6}" stroke="${col}" stroke-width="3"/>`;
+      s += `<polyline points="${mil - 2},${y0 + 6} ${x0 + 6},${(y0 + yb) / 2} ${mil - 2},${yb - 6}" fill="none" stroke="${col}" stroke-width="1.8"/>`;
+      s += `<polyline points="${mil + 2},${y0 + 6} ${x0 + w - 6},${(y0 + yb) / 2} ${mil + 2},${yb - 6}" fill="none" stroke="${col}" stroke-width="1.8"/>`;
+    } else if (mode !== 'fixe') {
       const gch = o.charniere !== 'droite';
       const hx = gch ? x0 + 6 : x0 + w - 6, fx = gch ? x0 + w - 6 : x0 + 6;
       s += `<polyline points="${fx},${y0 + 6} ${hx},${(y0 + yb) / 2} ${fx},${yb - 6}" fill="none" stroke="${col}" stroke-width="1.8"/>`;
@@ -160,6 +165,14 @@ export function ouvertureHaut(o) {
     s += `<line x1="${xg - w * 0.6}" y1="${y + 25}" x2="${xd + w * 0.6}" y2="${y + 25}" stroke="${C.doux}" stroke-width="1.5" stroke-dasharray="4 4"/>`;
     const tx = g ? xg - 10 : xd + 10;
     s += fleche(g ? xg + 22 : xd - 22, y + 55, tx, y + 55, 4, 12) + texteRouge((xg + xd) / 2, y + 90, g ? 'coulisse à gauche' : 'coulisse à droite', 'middle', 14);
+  } else if (mode === 'double') {
+    const rr = w / 2;
+    const arc = (charn, libre, gch) => {
+      const sweep = (gch ? 1 : 0) ^ (interieur ? 0 : 1);
+      return `<path d="M${libre},${y} A${rr},${rr} 0 0 ${sweep} ${charn},${y + sens * rr} L${charn},${y}" fill="${C.creux}" stroke="${col}" stroke-width="2" stroke-dasharray="5 4"/><line x1="${charn}" y1="${y}" x2="${charn}" y2="${y + sens * rr}" stroke="${col}" stroke-width="4"/><circle cx="${charn}" cy="${y}" r="5" fill="${ROUGE}"/>`;
+    };
+    s += arc(xg, xg + rr, true) + arc(xd, xd - rr, false);
+    s += texteRouge((xg + xd) / 2, y + sens * (rr + 24), 'double battant', 'middle', 13);
   } else if (mode === 'fixe') {
     s += `<line x1="${xg}" y1="${y + 5}" x2="${xd}" y2="${y + 5}" stroke="${col}" stroke-width="2"/>`;
     s += `<text x="150" y="${y + 40}" fill="${C.doux}" font-size="13" text-anchor="middle" ${FONT}>fixe</text>`;

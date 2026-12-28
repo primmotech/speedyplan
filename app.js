@@ -652,7 +652,7 @@ function etapeModeOuv(o) {
         <div class="choix">${bouton(co, 'gauche', 'Vers la gauche')}${bouton(co, 'droite', 'Vers la droite')}</div>
       </div>` : `
       <label>Type de fenêtre</label>
-      <div class="choix" style="margin-bottom:12px">${bouton(m, 'fixe', 'Fixe (ne s\'ouvre pas)')}${bouton(m, 'battant', 'Battant')}${bouton(m, 'oscillo', 'Oscillo-battant')}</div>
+      <div class="choix" style="margin-bottom:12px">${bouton(m, 'fixe', 'Fixe (ne s\'ouvre pas)')}${bouton(m, 'battant', 'Battant')}${bouton(m, 'double', 'Double battant')}${bouton(m, 'oscillo', 'Oscillo-battant')}</div>
       <div id="gBat">
         <label>Charnières (vues de l'intérieur, face au mur)</label>
         <div class="choix" style="margin-bottom:12px">${bouton(ch, 'gauche', 'À gauche')}${bouton(ch, 'droite', 'À droite')}</div>
@@ -671,8 +671,8 @@ function etapeModeOuv(o) {
         g('#gBat').hidden = o.mode === 'coulissante';
         g('#gCou').hidden = o.mode !== 'coulissante';
       } else {
-        g('#gBat').hidden = o.mode === 'fixe';
-        g('#gSens').hidden = o.mode !== 'battant';
+        g('#gBat').hidden = o.mode === 'fixe' || o.mode === 'double';
+        g('#gSens').hidden = o.mode !== 'battant' && o.mode !== 'double';
         if (o.mode === 'oscillo') o.ouverture = 'interieur';
       }
     },
