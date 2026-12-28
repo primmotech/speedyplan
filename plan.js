@@ -39,7 +39,7 @@ export function legende(etat) {
   if (plus.length) lignes.push('Autres ouvertures : ' + plus.join(', '));
   const eps = [...new Set(Object.values(etat.epaisseurs || {}).filter((v) => v > 0))];
   if (eps.length) lignes.push('Épaisseur des murs : ' + eps.map(fmt).join(' / ') + ' cm');
-  const hs = Object.values(etat.hauteurs || {});
+  const hs = Object.entries(etat.hauteurs || {}).filter(([k]) => k !== 'plafond').map(([, v]) => v);
   if (hs.length) {
     const cst = [...new Set(hs.filter((h) => h.constante !== false && h.valeur > 0).map((h) => h.valeur))];
     const nbVar = hs.filter((h) => h.constante === false).length;

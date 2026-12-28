@@ -110,7 +110,7 @@ function ecranMesure({ aide, dessin, corps, apres, sansCadre = false, planMur = 
     <p class="aide">${aide}</p>
     <div class="${sansCadre ? 'hors' : 'carte'}">${corps}</div>`;
   const maj = () => {
-    if (planMur != null) $('#mini').innerHTML = planSVG(etat, { murActif: planMur });
+    if (planMur != null) $('#mini').innerHTML = planSVG(etat, planMur >= 0 ? { murActif: planMur } : {});
     $('#dessin').innerHTML = dessin();
     apres && apres();
   };
@@ -181,7 +181,10 @@ function parcours() {
     }
   }
   for (let i = 0; i < n; i++) P.push({ t: `Mur ${i + 1} · épaisseur`, f: () => etapeEpaisseurMurPlan(i) });
-  for (let i = 0; i < n; i++) P.push({ t: `Mur ${i + 1} · hauteur`, f: () => etapeHauteur(i) });
+  P.push({ t: 'Plafond', f: etapePlafond });
+  if (etat.hauteurs.plafond && etat.hauteurs.plafond.horizontal === false) {
+    for (let i = 0; i < n; i++) P.push({ t: `Mur ${i + 1} · hauteur`, f: () => etapeHauteur(i) });
+  }
   P.push({ t: 'Plan terminé', f: etapePlanFinal });
   P.push({ t: 'Pièces', f: etapePieces });
   P.push({ t: 'Vue 3D', f: etapeVue3D });
@@ -830,6 +833,38 @@ function etapeEpaisseurMurPlan(i) {
     aide: `Mur ${i + 1} (en rouge sur le plan) : mesurez son épaisseur, c'est la flèche rouge. Le plan montre le mur autour de la pièce.`,
     dessin: () => planSVG(etat, { murActif: i, mesureEp: { valeur: etat.epaisseurs[i] } }),
     corps: champ('Épaisseur du mur (cm)', `epaisseurs.${i}`, 'num'),
+  });
+}
+
+// ---------- Plafond ----------
+/** Une seule question : plafond horizontal ? Si oui, une seule hauteur pour tous les murs ; sinon, mur par mur. */
+function etapePlafond() {
+  const n = etat.piece.murs.length;
+  if (!etat.hauteurs.plafond) {
+    const prec = [...etat.pieces].reverse().map((p) => p.hauteurs && p.hauteurs.plafond).find((x) => x && x.valeur > 0);
+    etat.hauteurs.plafond = { horizontal: null, valeur: prec ? prec.valeur : 250 };
+    sauver();
+  }
+  const pl = etat.hauteurs.plafond;
+  const appliquer = () => {
+    if (pl.horizontal !== true || !(pl.valeur > 0)) return;
+    for (let i = 0; i < n; i++) etat.hauteurs[i] = { constante: true, valeur: pl.valeur, points: [] };
+    sauver();
+  };
+  ecranMesure({
+    sansCadre: true,
+    planMur: -1,
+    aide: 'Le plafond est-il horizontal dans toute la pièce ? (même hauteur sous plafond partout)',
+    dessin: () => murFace({ longueur: etat.piece.murs[0].longueur, ouvs: ctxMur(0).ouvs, hauteur: pl.horizontal === true && pl.valeur > 0 ? pl.valeur : 250, mesure: 'hmur', titre: 'Mur 1' }),
+    corps: `<div class="choix" style="margin-bottom:12px">${bouton('hauteurs.plafond.horizontal', 'true', 'Oui, horizontal')}${bouton('hauteurs.plafond.horizontal', 'false', 'Non')}</div>
+      <div id="gPlaf" class="carte">${champ('Hauteur sous plafond (cm)', 'hauteurs.plafond.valeur', 'num plein')}</div>
+      <p id="notePlaf" class="aide"></p>`,
+    apres: () => {
+      $('#gPlaf').hidden = pl.horizontal !== true;
+      $('#notePlaf').textContent = pl.horizontal === false ? 'Vous mesurerez ensuite la hauteur de chaque mur, sur les écrans suivants.' : '';
+      appliquer();
+      barre();
+    },
   });
 }
 
