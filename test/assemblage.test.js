@@ -76,3 +76,16 @@ test('le plan d\'une pièce reliée suit l\'orientation de la première', () => 
   const svg = planSVG({ ...e, rotation: rotationDeg(sl, 1) });
   assert.ok(!svg.includes('NaN'));
 });
+
+import { aligner } from '../assemblage.js';
+test('les murs presque alignés sont alignés, les écarts plus grands signalés', () => {
+  const e = etatDeux({ along: 9, normal: 0 });
+  const sl = salles(e);
+  const r = aligner(sl, 1);
+  assert.ok(r.applique && Math.abs(sl[1].lien.decalage.along - 10) < 0.05, JSON.stringify(r.decalage));
+  assert.ok(r.auto.length >= 2);
+  const e2 = etatDeux({ along: 5, normal: 0 });
+  const r2 = aligner(salles(e2), 1);
+  assert.equal(r2.applique, undefined);
+  assert.ok(r2.alertes.some((m) => Math.abs(Math.abs(m.d) - 5) < 0.05));
+});

@@ -173,6 +173,87 @@ export function corriger(sl, b) {
   return null;
 }
 
+// ---------- Alignement des murs ----------
+export const TOLERANCE_ALIGNEMENT = 1.5; // cm : en dessous on aligne seul, au dessus on signale
+const PORTEE_ALIGNEMENT = 20; // cm : au delà, ce sont deux murs différents, pas un défaut d'alignement
+
+/** Un mur d'une pièce dans le repère global, sur sa face intérieure ('int') ou extérieure ('ext'). */
+function murGlobal(s, pose, i, face) {
+  const n = s.piece.murs.length;
+  const P = analyser(s.piece.murs, true).pts.slice(0, n);
+  const L = face === 'ext' ? contourExterieur(P, (k) => epMur(s, k)) : P;
+  const p = appliquer(pose, L[i]), q = appliquer(pose, L[(i + 1) % n]);
+  const len = Math.hypot(q.x - p.x, q.y - p.y) || 1;
+  const u = { x: (q.x - p.x) / len, y: (q.y - p.y) / len };
+  return { p, q, u, len, n: { x: u.y, y: -u.x } };
+}
+
+/** Murs de la pièce j alignés (à peu près) avec ceux des pièces précédentes : { auto, alertes }. */
+export function alignements(sl, ps, j) {
+  const res = { auto: [], alertes: [] };
+  const Y = sl[j];
+  if (!Y || !ps[j] || !Y.piece.ferme || Y.piece.murs.length < 3) return res;
+  for (let i = 0; i < j; i++) {
+    const X = sl[i];
+    if (!ps[i] || !X.piece.ferme || X.piece.murs.length < 3) continue;
+    const meilleurs = new Map();
+    for (const face of ['int', 'ext']) {
+      for (let wi = 0; wi < X.piece.murs.length; wi++) {
+        const A = murGlobal(X, ps[i], wi, face);
+        for (let wj = 0; wj < Y.piece.murs.length; wj++) {
+          const B = murGlobal(Y, ps[j], wj, face);
+          if (A.u.x * B.u.x + A.u.y * B.u.y < 0.999) continue; // même sens, à moins d'environ 2,5°
+          const mid = { x: (B.p.x + B.q.x) / 2, y: (B.p.y + B.q.y) / 2 };
+          const d = (mid.x - A.p.x) * A.n.x + (mid.y - A.p.y) * A.n.y;
+          if (Math.abs(d) < 0.05 || Math.abs(d) > PORTEE_ALIGNEMENT) continue;
+          const pa = [0, A.len], pb = [B.p, B.q].map((t) => (t.x - A.p.x) * A.u.x + (t.y - A.p.y) * A.u.y).sort((x, y) => x - y);
+          const trou = Math.max(0, Math.max(pa[0], pb[0]) - Math.min(pa[1], pb[1]));
+          if (trou > 150) continue;
+          const cle = `${wi}:${wj}`;
+          const vieux = meilleurs.get(cle);
+          if (!vieux || Math.abs(d) < Math.abs(vieux.d)) meilleurs.set(cle, { piece: i, murA: wi, murB: wj, d, face, v: { x: -d * A.n.x, y: -d * A.n.y } });
+        }
+      }
+    }
+    for (const m of meilleurs.values()) (Math.abs(m.d) <= TOLERANCE_ALIGNEMENT ? res.auto : res.alertes).push(m);
+  }
+  return res;
+}
+
+/**
+ * Aligne la pièce j (décalage de son lien) sur les murs dont l'écart est inférieur à la tolérance.
+ * Renvoie { decalage (ou null si rien à faire), auto, alertes, conflit }.
+ */
+export function aligner(sl, j) {
+  const ps = poses(sl);
+  const rap = alignements(sl, ps, j);
+  const Y = sl[j];
+  if (!Y || !Y.lien || !rap.auto.length) return { ...rap, decalage: null, conflit: false };
+  const X = sl[Y.lien.de], ov = X && ouvertureDe(X, Y.lien.ouv);
+  if (!ov) return { ...rap, decalage: null, conflit: false };
+  const { u, n } = repere(X, ov.mur);
+  const R = ps[Y.lien.de];
+  const ug = { x: R.c * u.x - R.s * u.y, y: R.s * u.x + R.c * u.y }, ng = { x: R.c * n.x - R.s * n.y, y: R.s * n.x + R.c * n.y };
+  const axes = { along: [], normal: [] };
+  for (const m of rap.auto) {
+    const al = m.v.x * ug.x + m.v.y * ug.y, no = m.v.x * ng.x + m.v.y * ng.y;
+    if (Math.abs(al) > 0.05) axes.along.push(al);
+    if (Math.abs(no) > 0.05) axes.normal.push(no);
+  }
+  let conflit = false;
+  const moy = (t) => {
+    if (!t.length) return 0;
+    if (Math.max(...t) - Math.min(...t) > 0.6) { conflit = true; return 0; }
+    return t.reduce((x, y) => x + y, 0) / t.length;
+  };
+  const da = moy(axes.along), dn = moy(axes.normal);
+  if (!da && !dn) return { ...rap, decalage: null, conflit };
+  const base = Y.lien.decalage || { along: 0, normal: 0 };
+  const decalage = { along: r2(base.along + da), normal: r2(base.normal + dn) };
+  Y.lien.decalage = decalage;
+  return { ...rap, decalage, applique: { along: r2(da), normal: r2(dn) }, conflit };
+}
+
 /** Ouvertures qu'on peut choisir pour relier une nouvelle pièce : portes et ouvertures libres, pas déjà reliées, pas une porte d'entrée. */
 export function ouvertureLibres(sl) {
   const prises = new Set(sl.filter((s) => s.lien).map((s) => `${s.lien.de}:${s.lien.ouv}`));

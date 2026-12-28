@@ -3,7 +3,7 @@ import {
 } from './geometry.js';
 import { planSVG, seuilSVG, legende, fmt } from './plan.js';
 import { construireTout, dessiner } from './vue3d.js';
-import { salles, poses, rotationDeg, chevauchements, corriger, ouvertureLibres, entreeDepuis, texteDecalage, planEnsembleSVG } from './assemblage.js';
+import { salles, poses, rotationDeg, aligner, chevauchements, corriger, ouvertureLibres, entreeDepuis, texteDecalage, planEnsembleSVG } from './assemblage.js';
 import { porteFace, murEpaisseur, porteOuverture, boussole, ouvFace, murFace, ouvertureHaut, murVide, murOuvertures, pictogramme } from './dessins.js';
 
 const CLE = 'speedyplan.v2';
@@ -209,7 +209,7 @@ $('#prec').addEventListener('click', () => aller(etat.etape - 1));
 $('#suiv').addEventListener('click', () => aller(etat.etape + 1));
 
 function rendre() {
-  { const sl = salles(etat); etat.rotation = rotationDeg(sl, sl.length - 1); }
+  { const sl = salles(etat); etat.rotationPiece = rotationDeg(sl, sl.length - 1); etat.rotation = 0; } // les plans de mesure restent dans la vue de la personne
   barre();
   const P = parcours();
   etat.etape = Math.min(etat.etape, P.length - 1);
@@ -990,6 +990,7 @@ function etapeVue3D() {
 }
 
 // ---------- Plusieurs pièces ----------
+let alignFait = false, alignInfo = '', alignAlertes = [];
 let ajoutPiece = false; // l'écran « Pièces » est en train de faire choisir l'ouverture
 let ouvChoisie = null; // "pièce:ouverture"
 
@@ -1036,6 +1037,20 @@ function etapePieces() {
       $('#bNon').addEventListener('click', () => { ajoutPiece = false; ouvChoisie = null; maj(); });
       return;
     }
+    let infoAlign = '';
+    if (sl.length > 1 && sl[sl.length - 1].lien && !alignFait) {
+      alignFait = true;
+      const ra = aligner(sl, sl.length - 1);
+      if (ra.applique) {
+        sauver();
+        infoAlign += `<div class="carte"><p class="resume">Alignement automatique : la pièce ${sl.length} a été décalée de ${texteDecalage({ along: ra.applique.along, normal: ra.applique.normal })} pour aligner ${ra.auto.length} mur${ra.auto.length > 1 ? 's' : ''} (écarts d'au plus ${fmt(Math.max(...ra.auto.map((m) => Math.abs(m.d))))} cm).</p></div>`;
+      }
+      if (ra.conflit) infoAlign += '<div class="carte" style="border-color:#ff6b6b"><p class="resume">Des murs presque alignés demandent des décalages contraires : je n\'ai rien aligné sur ce sens. Vérifiez vos mesures.</p></div>';
+      alignAlertes = ra.alertes;
+      alignInfo = infoAlign;
+    }
+    infoAlign = alignInfo;
+    const alertesAlign = alignAlertes.map((m) => `<div class="carte" style="border-color:#ff6b6b"><p class="resume"><b>Murs presque alignés, mais décalés de ${fmt(Math.abs(m.d))} cm</b> (plus que ${fmt(1.5)} cm) : mur ${m.murA + 1} de la pièce ${m.piece + 1} et mur ${m.murB + 1} de la pièce ${sl.length}. Vérifiez vos mesures.</p></div>`).join('');
     const ps = poses(sl);
     const mal = chevauchements(sl, ps);
     const alertes = mal.map(([a, b]) => {
@@ -1046,7 +1061,7 @@ function etapePieces() {
         c ? `<div class="lignes"><button type="button" data-fix="${b}:${c.along}:${c.normal}">Appliquer la correction</button></div>` : ''}</div>`;
     }).join('');
     const nonPlacees = sl.filter((s, j) => !ps[j] && j < sl.length - 1).length;
-    zone.innerHTML = `${alertes}
+    zone.innerHTML = `${infoAlign}${alertesAlign}${alertes}
       <p class="resume centre">${sl.length} pièce${sl.length > 1 ? 's' : ''} mesurée${sl.length > 1 ? 's' : ''}${nonPlacees ? ' (certaines ne sont pas placées)' : ''}</p>
       <p class="aide centre">Voulez-vous ajouter une pièce ?</p>
       <div class="lignes"><button id="bAjout" type="button">Ajouter une pièce</button></div>`;
@@ -1064,6 +1079,7 @@ function etapePieces() {
     maj();
   });
   ajoutPiece = false; ouvChoisie = null;
+  alignFait = false; alignInfo = ''; alignAlertes = [];
   maj();
 }
 
@@ -1076,7 +1092,9 @@ function etapePlanFinal() {
       <button id="bSvg" type="button">Télécharger SVG</button>
       <button id="bPng" type="button" class="sec">Télécharger PNG</button>
     </div>`;
+  etat.rotation = etat.rotationPiece;
   $('#plan').innerHTML = planSVG(etat);
+  etat.rotation = 0;
   const nb = (t) => etat.ouvertures.filter((o) => o.type === t && o.mur < etat.piece.murs.length).length;
   const a = analyser(etat.piece.murs, true);
   const esc = (t) => String(t).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
@@ -1089,7 +1107,9 @@ function etapePlanFinal() {
 
 // ---------- Export ----------
 async function telecharger(type) {
+  etat.rotation = etat.rotationPiece;
   const svg = planSVG(etat, { clair: true, legende: legende(etat) });
+  etat.rotation = 0;
   const nom = ['plan', etat.adresse.rue, etat.adresse.numero].filter(Boolean).join('-').replace(/[^\w-]+/g, '_').toLowerCase() || 'plan';
   if (type === 'svg') return enregistrer(new Blob([svg], { type: 'image/svg+xml' }), `${nom}.svg`);
   const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));

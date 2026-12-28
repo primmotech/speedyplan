@@ -239,7 +239,9 @@ export function planSVG(etat, opt = {}) {
   // Flèche du nord (vecteur du nord dans ce dessin = (sin α, cos α), α = direction visée vers la porte).
   if (avecNord) {
     const al = etat.azimut * D2R;
-    const vx = Math.sin(al), vy = Math.cos(al);
+    const g = { x: Math.sin(al), y: Math.cos(al) };
+    const dth = (rotDeg - (etat.rotationPiece || 0)) * D2R; // le nord, du repère de la 1re pièce vers celui du dessin
+    const vx = Math.cos(dth) * g.x - Math.sin(dth) * g.y, vy = Math.sin(dth) * g.x + Math.cos(dth) * g.y;
     const cx = maxX - R * 1.4, cy = vbY + R * 1.7;
     const tx = cx + vx * R, ty = cy + vy * R;
     const bx = cx - vx * R * 0.6, by = cy - vy * R * 0.6;
