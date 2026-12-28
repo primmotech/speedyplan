@@ -58,6 +58,9 @@ export function legende(etat) {
  * opt.fermeture  : murs proposés par la fermeture automatique, dessinés en fantôme
  */
 export function planSVG(etat, opt = {}) {
+  // Une pièce reliée est dessinée dans l'orientation de la première pièce (etat.rotation, en degrés).
+  const rotDeg = etat.rotation || 0, th = rotDeg * D2R, cs = Math.cos(th), sn = Math.sin(th);
+  const rot = (q) => (th ? { x: cs * q.x - sn * q.y, y: sn * q.x + cs * q.y } : q);
   const c = opt.clair ? CLAIR : SOMBRE;
   const murs = etat.piece.murs;
   const ferme = etat.piece.ferme;
@@ -77,7 +80,8 @@ export function planSVG(etat, opt = {}) {
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 120"><text x="150" y="64" fill="${c.doux}" font-size="13" text-anchor="middle" ${FONT}>Le dessin se construit au fil des mesures</text></svg>`;
   }
 
-  const a = analyser(murs, ferme);
+  const a0 = analyser(murs, ferme);
+  const a = th ? { ...a0, pts: a0.pts.map(rot), contour: a0.contour.map(rot), cap: a0.cap + rotDeg } : a0;
   const pts = a.pts;
   const exterieur = avecBande ? contourExterieur(pts.slice(0, n), ep) : null;
 
@@ -100,12 +104,12 @@ export function planSVG(etat, opt = {}) {
     }
   }
   let fantPts = null;
-  if (fant) fantPts = sommets([...murs, ...fant]).pts.slice(n);
+  if (fant) fantPts = sommets([...murs, ...fant]).pts.slice(n).map(rot);
 
   // Extrémités d'un mur (le mur d'entrée est supposé tant qu'il n'est pas mesuré).
   const bouts = (mur) => {
     if (mur < n) return [pts[mur], pts[mur + 1]];
-    if (mur === 0 && avecPorte) return [{ x: 0, y: 0 }, { x: d + w + Math.max(d, 40), y: 0 }];
+    if (mur === 0 && avecPorte) return [rot({ x: 0, y: 0 }), rot({ x: d + w + Math.max(d, 40), y: 0 })];
     return null;
   };
 
@@ -125,7 +129,7 @@ export function planSVG(etat, opt = {}) {
   const marge = police * 3.4;
   minX -= marge; maxX += marge; minY -= marge; maxY += marge;
   const R = taille * 0.07;
-  const avecNord = etat.azimut != null && !etat.lien;
+  const avecNord = etat.azimut != null;
   if (avecNord) maxX += R * 1.2;
   const lignesLeg = opt.legende || [];
   const hLeg = lignesLeg.length ? police * 1.5 * lignesLeg.length + police : 0;

@@ -65,3 +65,14 @@ test('plan d\'ensemble et 3D sans NaN', () => {
   assert.ok(m.faces.every((f) => f.pts.every((p) => Number.isFinite(p.x + p.y + p.z))));
   assert.equal(m.sortant.length, 8);
 });
+
+import { rotationDeg } from '../assemblage.js';
+import { planSVG } from '../plan.js';
+test('le plan d\'une pièce reliée suit l\'orientation de la première', () => {
+  const e = etatDeux();
+  const sl = salles(e);
+  assert.equal(rotationDeg(sl, 0), 0);
+  assert.ok(Math.abs(rotationDeg(sl, 1) + 90) < 1e-6);
+  const svg = planSVG({ ...e, rotation: rotationDeg(sl, 1) });
+  assert.ok(!svg.includes('NaN'));
+});

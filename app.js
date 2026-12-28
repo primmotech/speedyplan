@@ -3,7 +3,7 @@ import {
 } from './geometry.js';
 import { planSVG, seuilSVG, legende, fmt } from './plan.js';
 import { construireTout, dessiner } from './vue3d.js';
-import { salles, poses, chevauchements, corriger, ouvertureLibres, entreeDepuis, texteDecalage, planEnsembleSVG } from './assemblage.js';
+import { salles, poses, rotationDeg, chevauchements, corriger, ouvertureLibres, entreeDepuis, texteDecalage, planEnsembleSVG } from './assemblage.js';
 import { porteFace, murEpaisseur, porteOuverture, boussole, ouvFace, murFace, ouvertureHaut, murVide, murOuvertures, pictogramme } from './dessins.js';
 
 const CLE = 'speedyplan.v2';
@@ -209,6 +209,7 @@ $('#prec').addEventListener('click', () => aller(etat.etape - 1));
 $('#suiv').addEventListener('click', () => aller(etat.etape + 1));
 
 function rendre() {
+  { const sl = salles(etat); etat.rotation = rotationDeg(sl, sl.length - 1); }
   barre();
   const P = parcours();
   etat.etape = Math.min(etat.etape, P.length - 1);

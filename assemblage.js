@@ -73,6 +73,23 @@ export function poses(sl) {
   return res;
 }
 
+/** Rotation (degrés) de la pièce j par rapport à la première : son plan est dessiné dans l'orientation de départ. */
+export function rotationDeg(sl, j) {
+  let ang = 0;
+  const chaine = [];
+  for (let k = j; k > 0 && sl[k] && sl[k].lien; k = sl[k].lien.de) chaine.unshift(k);
+  let courant = 0;
+  for (const k of chaine) {
+    const lien = sl[k].lien, X = sl[lien.de];
+    const ov = X && ouvertureDe(X, lien.ouv);
+    if (!ov || X.piece.murs.length < 3 || !X.piece.ferme) return ang * 180 / Math.PI;
+    const { u } = repere(X, ov.mur);
+    ang = courant + Math.atan2(-u.y, -u.x);
+    courant = ang;
+  }
+  return ang * 180 / Math.PI;
+}
+
 /** Contours intérieurs (repère global) de chaque pièce. */
 export function polygones(sl, ps) {
   return sl.map((s, j) => {
