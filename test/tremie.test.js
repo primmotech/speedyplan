@@ -61,3 +61,23 @@ test('3D : l\'étage est empilé et son plancher est percé par la trémie', () 
   assert.equal(haut.trous.length, 1);
   assert.ok(m.faces.every((f) => f.pts.every((p) => Number.isFinite(p.x + p.y + p.z))));
 });
+
+test('3D : cave sous une trémie de sol — niveau négatif et plancher du dessus percé', () => {
+  const R = (a, b) => salle(a, b).piece;
+  const t = tremie(); t.sens = 'sol'; t.plancher = 25;
+  const hau = { plafond: { horizontal: true, valeur: 250 } };
+  const ep = { 0: 20, 1: 20, 2: 20, 3: 20 };
+  const haut = { piece: R(400, 300), entree: { epaisseurMur: 20, porte: null }, ouvertures: [], nbOuv: {}, epaisseurs: ep, hauteurs: hau, lien: null, tremies: [t] };
+  const e = {
+    adresse: {}, azimut: 0, pieces: [haut],
+    piece: R(400, 300), entree: { epaisseurMur: 20, porte: null }, ouvertures: [], nbOuv: {}, epaisseurs: ep, hauteurs: { 0: { constante: true, valeur: 220 }, 1: { constante: true, valeur: 220 }, 2: { constante: true, valeur: 220 }, 3: { constante: true, valeur: 220 } },
+    lien: { de: 0, ouv: 't0', d1: 100, d2: 50, angle: 0, decalage: { along: 0, normal: 0 } }, tremies: [],
+  };
+  assert.deepEqual(etagesSalles(salles(e)), [0, -1]);
+  const m = construireTout(e);
+  const pl = m.faces.filter((f) => f.kind === 'floor');
+  const cave = pl.find((f) => f.z < 0), rez = pl.find((f) => f.z === 0);
+  assert.ok(Math.abs(cave.z + 245) < 1e-6, String(cave.z)); // −25 − 220
+  assert.equal(rez.trous.length, 1);
+  assert.equal(cave.trous.length, 0);
+});
