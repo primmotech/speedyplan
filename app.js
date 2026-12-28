@@ -812,11 +812,11 @@ function etapesOuverture(o, i, j, total) {
   const nom = o.type === 'fenetre' ? 'la fenêtre' : o.type === 'porte' ? 'la porte' : 'l\'ouverture';
   E.push({ t: `${pre} · épaisseur`, f: () => etapeEpaisseurOuv(o) });
   E.push({ t: `${pre} · position`, f: () => etapeOuvMesure(o, 'distance', 'Du coin gauche au bord gauche (cm)', 'distanceCoinGauche', `Face au mur ${i + 1}, à l'intérieur : le coin gauche est celui qui touche le mur précédent (le mur ${((i + etat.piece.murs.length - 1) % etat.piece.murs.length) + 1}).`) });
-  E.push({ t: `${pre} · largeur`, f: () => etapeOuvMesure(o, 'largeur', 'Largeur (cm)', 'largeur', `Mesurez la largeur de ${nom}.`) });
-  E.push({ t: `${pre} · hauteur`, f: () => etapeOuvMesure(o, 'hauteur', 'Hauteur (cm)', 'hauteur', `Mesurez la hauteur de ${nom}.`) });
   if (o.type === 'fenetre') {
     E.push({ t: `${pre} · allège`, f: () => etapeOuvMesure(o, 'allege', 'Hauteur d\'allège (cm)', 'allege', 'Mesurez la hauteur d\'allège : du sol au bas de la fenêtre.') });
   }
+  E.push({ t: `${pre} · largeur`, f: () => etapeOuvMesure(o, 'largeur', 'Largeur (cm)', 'largeur', `Mesurez la largeur de ${nom}.`) });
+  E.push({ t: `${pre} · hauteur`, f: () => etapeOuvMesure(o, 'hauteur', 'Hauteur (cm)', 'hauteur', `Mesurez la hauteur de ${nom}.`) });
   if (o.type === 'porte') E.push({ t: `${pre} · vitrage`, f: () => etapeVitrageOuv(o) });
   if (o.type !== 'ouverture') E.push({ t: `${pre} · ouverture`, f: () => etapeModeOuv(o) });
   return E;
@@ -842,7 +842,7 @@ function etapePlafond() {
   const n = etat.piece.murs.length;
   if (!etat.hauteurs.plafond) {
     const prec = [...etat.pieces].reverse().map((p) => p.hauteurs && p.hauteurs.plafond).find((x) => x && x.valeur > 0);
-    etat.hauteurs.plafond = { horizontal: null, valeur: prec ? prec.valeur : 250 };
+    etat.hauteurs.plafond = { horizontal: prec && prec.horizontal === true ? true : null, valeur: prec ? prec.valeur : 250 };
     sauver();
   }
   const pl = etat.hauteurs.plafond;
