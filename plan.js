@@ -43,6 +43,7 @@ export function legende(etat) {
 /**
  * opt.clair      : fond blanc (export)
  * opt.legende    : lignes de texte sous le dessin
+ * opt.murActif   : numéro (0, 1, …) d'un mur à mettre en évidence en rouge, avec son coin gauche
  * opt.mesure     : {focus:'longueur'|'angle', longueur, angle} : mur en cours de saisie, valeur à mesurer en rouge
  * opt.fermeture  : murs proposés par la fermeture automatique, dessinés en fantôme
  */
@@ -122,6 +123,17 @@ export function planSVG(etat, opt = {}) {
   // Contour réel.
   const chemin = a.contour.map((p, i) => (i ? 'L' : 'M') + P(p)).join(' ') + (ferme ? ' Z' : '');
   if (n) svg += `<path d="${chemin}" fill="${ferme ? c.remplissage : 'none'}" stroke="${c.mur}" stroke-width="${r(trait)}" stroke-linejoin="round" stroke-linecap="round"/>`;
+
+  // Mur dont on parle (surligné en rouge, avec son coin gauche).
+  if (opt.murActif != null && opt.murActif < n) {
+    const p = pts[opt.murActif], q = pts[opt.murActif + 1];
+    svg += `<line x1="${r(p.x)}" y1="${r(p.y)}" x2="${r(q.x)}" y2="${r(q.y)}" stroke="${ROUGE}" stroke-width="${r(trait * 3.2)}" stroke-linecap="round"/>`;
+    svg += `<circle cx="${r(p.x)}" cy="${r(p.y)}" r="${r(trait * 3.4)}" fill="${ROUGE}"/>`;
+    const L = Math.hypot(q.x - p.x, q.y - p.y) || 1;
+    const nx = (q.y - p.y) / L, ny = -(q.x - p.x) / L; // vers l'extérieur
+    svg += texteRouge((p.x + q.x) / 2 + nx * police * 3.4, (p.y + q.y) / 2 + ny * police * 3.4 + police * 0.4, `Mur ${opt.murActif + 1}`, 'middle', r(police * 1.3));
+    svg += texteRouge(p.x - nx * police * 0.2 + (p.x - q.x) / L * police * 1.2, p.y - ny * police * 0.2 + (p.y - q.y) / L * police * 1.2 + nx * 0, 'coin gauche', 'middle', r(police * 0.8));
+  }
 
   // Écart de fermeture.
   if (ferme && a.ecart > 0.5) {

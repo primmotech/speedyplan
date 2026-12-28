@@ -560,9 +560,9 @@ function etapeNbOuv(i) {
   const premier = i === 0;
   ecranMesure({
     aide: premier
-      ? 'Mur 1 : combien d\'ouvertures y a-t-il EN PLUS de la porte d\'entrée ? (autres portes, fenêtres, ouvertures sans porte ni fenêtre)'
-      : `Mur ${i + 1} : combien d'ouvertures y a-t-il sur ce mur ? (portes, fenêtres, ouvertures sans porte ni fenêtre)`,
-    dessin: () => murOuvertures(etat.nbOuv[i] || 0, premier),
+      ? 'Mur 1 (en rouge sur le plan) : combien d\'ouvertures y a-t-il EN PLUS de la porte d\'entrée ? (autres portes, fenêtres, ouvertures sans porte ni fenêtre)'
+      : `Mur ${i + 1} (en rouge sur le plan) : combien d'ouvertures y a-t-il sur ce mur ? (portes, fenêtres, ouvertures sans porte ni fenêtre)`,
+    dessin: () => planSVG(etat, { murActif: i }),
     corps: `<div class="stepper">
       <button type="button" data-d="-1" aria-label="Moins">−</button>
       <input data-k="nbOuv.${i}" data-num inputmode="numeric" type="text" autocomplete="off">
