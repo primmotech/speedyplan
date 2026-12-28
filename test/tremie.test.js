@@ -39,3 +39,25 @@ test('dessins de trémie sans NaN', () => {
   const incomplet = { ...nouvelleTremie('sol'), coin: 1 };
   assert.ok(!planTremieSVG(S, incomplet, 'distances').includes('NaN'));
 });
+
+import { construireTout } from '../vue3d.js';
+import { etagesSalles, salles } from '../assemblage.js';
+
+test('3D : l\'étage est empilé et son plancher est percé par la trémie', () => {
+  const R = (a, b) => salle(a, b).piece;
+  const bas = { piece: R(400, 300), entree: { epaisseurMur: 20, porte: null }, ouvertures: [], nbOuv: {}, epaisseurs: { 0: 20, 1: 20, 2: 20, 3: 20 }, hauteurs: { plafond: { horizontal: true, valeur: 250 } }, lien: null, tremies: [tremie()] };
+  bas.tremies[0].plancher = 25;
+  const e = {
+    adresse: {}, azimut: 0, pieces: [bas],
+    piece: R(400, 300), entree: { epaisseurMur: 20, porte: null }, ouvertures: [], nbOuv: {}, epaisseurs: { 0: 20, 1: 20, 2: 20, 3: 20 }, hauteurs: { plafond: { horizontal: true, valeur: 250 } },
+    lien: { de: 0, ouv: 't0', d1: 100, d2: 50, angle: 0, decalage: { along: 0, normal: 0 } }, tremies: [],
+  };
+  assert.deepEqual(etagesSalles(salles(e)), [0, 1]);
+  const m = construireTout(e);
+  const planchers = m.faces.filter((f) => f.kind === 'floor');
+  assert.equal(planchers.length, 2);
+  const haut = planchers.find((f) => f.z > 0);
+  assert.ok(Math.abs(haut.z - 275) < 1e-6, String(haut.z));
+  assert.equal(haut.trous.length, 1);
+  assert.ok(m.faces.every((f) => f.pts.every((p) => Number.isFinite(p.x + p.y + p.z))));
+});

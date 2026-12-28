@@ -3,6 +3,7 @@
 import { analyser } from './geometry.js';
 import { listeOuvertures, contourExterieur } from './plan.js';
 import { salles, poses, vue, appliquer } from './assemblage.js';
+import { polygoneTremie, polygoneTremieEtage, estRefTremie, indexTremie } from './tremie.js';
 
 const DEF = { porte: { h: 215, allege: 0 }, ouverture: { h: 215, allege: 0 }, fenetre: { h: 110, allege: 90 } };
 const HBASE = 250;
@@ -122,21 +123,39 @@ export function construireTout(etat) {
   let hmax = 0;
   // Niveau du sol de chaque pièce : celui de la pièce d'origine + la marche de passage (montante +, descendante −).
   const niveaux = new Array(sl.length).fill(null);
+  const modeles = sl.map((s) => (s && s.piece && s.piece.ferme ? construire(vue(etat, s)) : null));
   const niveau = (j, garde = 0) => {
     if (niveaux[j] != null) return niveaux[j];
     const l = sl[j] && sl[j].lien;
-    niveaux[j] = !l || garde > 50 ? 0 : niveau(l.de, garde + 1) + (Number(l.seuil) || 0);
+    if (!l || garde > 50 || !sl[l.de]) return (niveaux[j] = 0);
+    const base = niveau(l.de, garde + 1);
+    if (estRefTremie(l.ouv)) {
+      const t = (sl[l.de].tremies || [])[indexTremie(l.ouv)] || {};
+      const ep = Number(t.plancher) || 25;
+      niveaux[j] = t.sens === 'sol' ? base - ep - (modeles[j] ? modeles[j].hmax : 250) : base + (modeles[l.de] ? modeles[l.de].hmax : 250) + ep;
+    } else niveaux[j] = base + (Number(l.seuil) || 0);
     return niveaux[j];
   };
   sl.forEach((s, j) => {
     if (!ps[j]) return;
     const dz = niveau(j);
-    const m = construire(vue(etat, s));
+    const m = modeles[j];
     if (!m) return;
     const dec = sortant.length;
     const pose = ps[j];
     const T = (p) => { const g = appliquer(pose, { x: p.x, y: -p.y }); return { x: g.x, y: -g.y, z: p.z + dz }; };
-    for (const f of m.faces) faces.push({ ...f, mur: f.mur < 0 ? -1 : f.mur + dec, pts: f.pts.map(T) });
+    // Trous du plancher : trémies de sol de la pièce, et trémie de plafond du dessous (pièce d'étage).
+    const trous = [];
+    (s.tremies || []).forEach((t) => { if (t.sens === 'sol') { const g = polygoneTremie(s, t); if (g) trous.push(g); } });
+    if (s.lien && estRefTremie(s.lien.ouv) && sl[s.lien.de]) {
+      const t = (sl[s.lien.de].tremies || [])[indexTremie(s.lien.ouv)];
+      if (t && t.sens !== 'sol') { const g = polygoneTremieEtage(s, s.lien, t); if (g) trous.push(g); }
+    }
+    for (const f of m.faces) {
+      const nf = { ...f, mur: f.mur < 0 ? -1 : f.mur + dec, pts: f.pts.map(T) };
+      if (f.kind === 'floor') { nf.z = dz; nf.trous = trous.map((g) => g.map((p) => T({ x: p.x, y: -p.y, z: 0 }))); }
+      faces.push(nf);
+    }
     for (const o of m.sortant) {
       const ox = o.x, oy = -o.y;
       sortant.push({ x: pose.c * ox - pose.s * oy, y: -(pose.s * ox + pose.c * oy) });
@@ -183,7 +202,7 @@ export function projeter(m, w, h, cam, devant = false) {
   for (const f of m.faces) {
     if (cache(f.mur)) continue;
     const P = f.pts.map(proj);
-    const d = f.kind === 'floor' ? 1e9 : P.reduce((s, p) => s + p.d, 0) / P.length;
+    const d = f.kind === 'floor' ? 1e9 - (f.z || 0) : P.reduce((s, p) => s + p.d, 0) / P.length;
     let fill;
     if (f.kind === 'glass') fill = 'rgba(127,214,255,0.35)';
     else if (f.kind === 'door') fill = 'rgba(240,180,41,0.7)';
@@ -193,7 +212,7 @@ export function projeter(m, w, h, cam, devant = false) {
       const c = COULEURS[f.kind];
       fill = `rgb(${Math.round(c[0] * k)},${Math.round(c[1] * k)},${Math.round(c[2] * k)})`;
     }
-    res.push({ P, d, fill, kind: f.kind });
+    res.push({ P, d, fill, kind: f.kind, T: (f.trous || []).map((g) => g.map(proj)) });
   }
   return res.sort((a, b) => b.d - a.d);
 }
@@ -204,8 +223,9 @@ export function dessiner(ctx, w, h, m, cam, devant = false) {
     ctx.beginPath();
     f.P.forEach((p, i) => (i ? ctx.lineTo(p.X, p.Y) : ctx.moveTo(p.X, p.Y)));
     ctx.closePath();
+    for (const g of f.T || []) { g.forEach((p, i) => (i ? ctx.lineTo(p.X, p.Y) : ctx.moveTo(p.X, p.Y))); ctx.closePath(); }
     ctx.fillStyle = f.fill;
-    ctx.fill();
+    ctx.fill('evenodd');
     ctx.strokeStyle = f.kind === 'glass' || f.kind === 'door' ? f.fill : 'rgba(15,20,25,0.55)';
     ctx.lineWidth = f.kind === 'floor' ? 0 : 0.8;
     if (ctx.lineWidth) ctx.stroke();

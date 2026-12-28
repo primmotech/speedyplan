@@ -1404,6 +1404,7 @@ let alignFait = false, alignInfo = '', alignAlertes = [];
 let ajoutPiece = false; // l'écran « Pièces » est en train de faire choisir l'ouverture
 let ouvChoisie = null; // "pièce:ouverture"
 let pieceChoisie = null; // pièce touchée sur le plan, à modifier
+let niveauVu = null; // niveau (étage) affiché sur le plan des pièces
 let murChoisi = null; // mur de cette pièce à modifier
 
 const nomP = (j) => nomSalle(salles(etat)[j], j);
@@ -1492,10 +1493,18 @@ function carteSelection(sl) {
 }
 
 function etapePieces() {
-  app.innerHTML = '<div class="plan" id="plan"></div><div id="zone"></div>';
+  app.innerHTML = '<div class="lignes" id="onglets" style="margin-bottom:8px"></div><div class="plan" id="plan"></div><div id="zone"></div>';
+  niveauVu = null;
   const maj = () => {
     const sl = salles(etat);
-    $('#plan').innerHTML = planEnsembleSVG(etat, { selection: ajoutPiece, choisi: ouvChoisie, pieceChoisie, murChoisi: pieceChoisie != null && murChoisi != null ? { piece: pieceChoisie, mur: murChoisi } : null });
+    const et = etagesSalles(sl);
+    const niveaux = [...new Set(et)].sort((a, b) => a - b);
+    if (niveauVu == null || !niveaux.includes(niveauVu)) niveauVu = et[et.length - 1];
+    const nomNiv = (n) => (n === 0 ? 'Niveau de départ' : n > 0 ? (n === 1 ? 'Étage' : 'Étage ' + n) : n === -1 ? 'Cave' : 'Sous-sol ' + -n);
+    const ong = $('#onglets');
+    ong.innerHTML = niveaux.length > 1 ? niveaux.map((n) => `<button type="button" style="flex:none" data-niv="${n}"${n === niveauVu ? '' : ' class="sec"'}>${nomNiv(n)}</button>`).join('') : '';
+    ong.querySelectorAll('[data-niv]').forEach((b) => b.addEventListener('click', () => { niveauVu = Number(b.dataset.niv); pieceChoisie = null; murChoisi = null; ouvChoisie = null; maj(); }));
+    $('#plan').innerHTML = planEnsembleSVG(etat, { niveau: niveaux.length > 1 ? niveauVu : undefined, selection: ajoutPiece, choisi: ouvChoisie, pieceChoisie, murChoisi: pieceChoisie != null && murChoisi != null ? { piece: pieceChoisie, mur: murChoisi } : null });
     const zone = $('#zone');
     if (ajoutPiece) {
       const libres = ouvertureLibres(sl).filter((x) => x.libre);
