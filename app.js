@@ -163,7 +163,7 @@ const ETAPES_BASE = [
 
 /** Pièce suivante : la porte d'entrée est l'ouverture partagée, déjà connue ; il reste sa position. */
 const ETAPES_SUITE = () => [
-  { t: 'Position de la porte', f: () => etapePorteMesure('distance', 'Du coin gauche au bord gauche de la porte (cm)', 'entree.porte.distanceCoinGauche', 'Vous venez de passer l\'ouverture et vous êtes dans la nouvelle pièce, face au mur par lequel vous êtes entré : ce sera le mur 1. Le coin gauche est celui que vous avez à votre main gauche, c\'est aussi le coin où vous finirez la mesure.') },
+  { t: 'Position de la porte', f: () => etapePorteMesure('distance', 'Du coin gauche au bord gauche de l\'ouverture (cm)', 'entree.porte.distanceCoinGauche', 'Vous venez de passer l\'ouverture et vous êtes dans la nouvelle pièce, face au mur par lequel vous êtes entré : ce sera le mur 1. Le coin gauche est celui que vous avez à votre main gauche, c\'est aussi le coin où vous finirez la mesure.') },
   ETAPES_BASE[9],
 ];
 
@@ -378,11 +378,31 @@ function etapeEpaisseur() {
   });
 }
 
+/** Message si une ouverture (distance d, largeur w) dépasse un mur de longueur L. */
+const depassement = (d, w, L) => (d != null && w > 0 && L > 0 && d + w > L + 0.5
+  ? `Attention : l'ouverture dépasse le mur (${fmt(d)} + ${fmt(w)} = ${fmt(d + w)} cm pour un mur de ${fmt(L)} cm). Vérifiez la distance, la largeur ou la longueur du mur.` : '');
+const ALERTE = '<p id="alerte" class="aide" style="color:#ff6b6b;margin:8px 0 0" hidden></p>';
+const montrerAlerte = (t) => { const a = $('#alerte'); if (a) { a.textContent = t; a.hidden = !t; } };
+
+/** Longueur du mur 1 de la pièce en cours, si on la connaît déjà (mesurée, ou reprise de l'autre pièce). */
+function longueurMur1() {
+  if (etat.piece.murs[0]) return etat.piece.murs[0].longueur;
+  if (etat.lien) {
+    const X = salles(etat)[etat.lien.de];
+    const o = X && X.ouvertures[etat.lien.ouv];
+    const m = o && X.piece.murs[o.mur];
+    return m ? m.longueur : null;
+  }
+  return null;
+}
+
 function etapePorteMesure(mesure, label, chemin, aide) {
+  const dist = mesure === 'distance';
   ecranMesure({
     aide,
     dessin: () => porteFace(mesure, porte(), ctxMur(0, 'entree')),
-    corps: champ(label, chemin, 'num'),
+    corps: champ(label, chemin, 'num') + (dist ? ALERTE : ''),
+    apres: dist ? () => montrerAlerte(depassement(porte().distanceCoinGauche, porte().largeur, longueurMur1())) : undefined,
   });
   if (etat.lien && mesure === 'distance') {
     app.insertAdjacentHTML('beforeend', '<div class="lignes" style="margin-top:16px"><button id="bAnnulPiece" type="button" class="danger">Annuler cette pièce</button></div>');
@@ -515,6 +535,11 @@ function ajouter(dernier) {
   if (!(L > 0)) { $('#nL').focus(); return; }
   if (!(A > 0 && A < 360)) { $('#nA').focus(); return; }
   etat.piece.murs.push({ longueur: L, angle: A });
+  const iMur = etat.piece.murs.length - 1;
+  const trop = [];
+  if (iMur === 0) trop.push(depassement(etat.entree.porte.distanceCoinGauche, etat.entree.porte.largeur, L));
+  for (const o of etat.ouvertures) if (o.mur === iMur) trop.push(depassement(o.distanceCoinGauche, o.largeur, L));
+  { const ancien = $('#alerteMur'); if (ancien) ancien.remove(); const msg = trop.filter(Boolean)[0]; if (msg) $('#boutonsAjout').insertAdjacentHTML('beforebegin', `<p id="alerteMur" class="aide" style="color:#ff6b6b">Mur ${iMur + 1} : ${msg}</p>`); }
   const note = $('#noteRepris');
   if (note) note.remove();
   if (dernier) etat.piece.ferme = true;
@@ -687,11 +712,13 @@ function etapeEpaisseurOuv(o) {
 }
 
 function etapeOuvMesure(o, mesure, label, k, aide) {
+  const dist = k === 'distanceCoinGauche';
   ecranMesure({
     aide,
     planMur: o.mur,
     dessin: () => ouvFace(mesure, o, ctxMur(o.mur, o)),
-    corps: champ(label, chem(o, k), 'num'),
+    corps: champ(label, chem(o, k), 'num') + (dist ? ALERTE : ''),
+    apres: dist ? () => montrerAlerte(depassement(o.distanceCoinGauche, o.largeur, etat.piece.murs[o.mur] && etat.piece.murs[o.mur].longueur)) : undefined,
   });
 }
 
