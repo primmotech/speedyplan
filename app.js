@@ -5,7 +5,7 @@ import { planSVG, seuilSVG, legende, fmt } from './plan.js';
 import { construireTout, dessiner } from './vue3d.js';
 import { nouvelleTremie, origineTremie, refTremie, estRefTremie, indexTremie, polygoneTremieEtage } from './tremie.js';
 import { planTremieSVG, planDepartSVG } from './plantremie.js';
-import { salles, poses, etagesSalles, nomSalle, ouvertureDe, rotationDeg, aligner, chevauchements, corriger, ouvertureLibres, entreeDepuis, texteDecalage, planEnsembleSVG } from './assemblage.js';
+import { salles, poses, etagesSalles, ecartCommune, nomSalle, ouvertureDe, rotationDeg, aligner, chevauchements, corriger, ouvertureLibres, entreeDepuis, texteDecalage, planEnsembleSVG } from './assemblage.js';
 import { porteFace, murEpaisseur, porteOuverture, boussole, ouvFace, seuilPassage, murFace, ouvertureHaut, murVide, murOuvertures, pictogramme } from './dessins.js';
 
 const CLE = 'speedyplan.v2';
@@ -28,6 +28,7 @@ const neuf = () => ({
   epaisseurs: {}, // épaisseur de chaque mur (cm), par numéro de mur
   hauteurs: {}, // hauteur de chaque mur : {constante, valeur, points:[{x,h}]}
   pieces: [], // pièces déjà mesurées (même contenu que la pièce en cours) ; la pièce en cours est toujours la dernière
+  communes: [], // ouvertures communes à deux pièces, en plus du lien de mesure : [{a:{salle,ref}, b:{salle,ref}}]
   tremies: [], // trémies de la pièce en cours (plafond → étage, sol → cave)
   nom: '', // nom de la pièce en cours (vide : « Pièce n »)
   lien: null, // pièce en cours : { de: pièce d'origine, ouv: indice de l'ouverture partagée, decalage:{along,normal} } ; null pour la première
@@ -49,6 +50,7 @@ function depuis(s) {
       e.pieces = Array.isArray(s.pieces) ? s.pieces : [];
       e.nom = typeof s.nom === 'string' ? s.nom : '';
       e.tremies = Array.isArray(s.tremies) ? s.tremies : [];
+      e.communes = Array.isArray(s.communes) ? s.communes.filter((c) => c && c.a && c.b) : [];
       for (const p of e.pieces) if (p && !Array.isArray(p.tremies)) p.tremies = [];
       e.lien = s.lien && typeof s.lien === 'object' ? s.lien : null;
       if (e.pieces.some((p) => !p || !p.piece || !Array.isArray(p.piece.murs) || !p.entree)) return null;
@@ -1404,6 +1406,8 @@ let alignFait = false, alignInfo = '', alignAlertes = [];
 let ajoutPiece = false; // l'écran « Pièces » est en train de faire choisir l'ouverture
 let ouvChoisie = null; // "pièce:ouverture"
 let pieceChoisie = null; // pièce touchée sur le plan, à modifier
+let liaison = false; // l'écran « Pièces » fait choisir deux ouvertures qui n'en font qu'une
+let choix = []; // ["pièce:ouverture", …]
 let niveauVu = null; // niveau (étage) affiché sur le plan des pièces
 let murChoisi = null; // mur de cette pièce à modifier
 
@@ -1431,6 +1435,7 @@ function modifierPiece(k, cible = null) {
     const nouveau = new Map(ordre.map((ancien, i) => [ancien, i]));
     const rangees = ordre.map((j) => sl[j]);
     for (const p of rangees) if (p.lien) p.lien.de = nouveau.get(p.lien.de);
+    etat.communes = (etat.communes || []).map((c) => ({ a: { ...c.a, salle: nouveau.get(c.a.salle) }, b: { ...c.b, salle: nouveau.get(c.b.salle) } }));
     const cible = rangees[rangees.length - 1];
     etat.pieces = rangees.slice(0, -1).map((p) => extraire(p));
     remplir(etat, cible);
@@ -1444,6 +1449,7 @@ function modifierPiece(k, cible = null) {
 function annulerPiece() {
   if (!etat.pieces.length) return;
   const prec = etat.pieces.pop();
+  etat.communes = (etat.communes || []).filter((c) => c.a.salle <= etat.pieces.length && c.b.salle <= etat.pieces.length);
   remplir(etat, prec);
   ajoutPiece = false; ouvChoisie = null;
   etat.etape = parcours().length - 2;
@@ -1479,7 +1485,7 @@ function carteSelection(sl) {
   if (murChoisi == null) {
     return `<div class="carte"><p class="resume centre"><b>« ${nom} »</b> : quel mur voulez-vous modifier ?</p>
       <div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:center">${S.piece.murs.map((m, i) => `<button type="button" class="sec" data-mur="${i}" style="width:auto;padding:10px 14px">Mur ${i + 1} · ${fmt(m.longueur)} cm</button>`).join('')}</div>
-      <div class="lignes" style="margin-top:12px;flex-direction:column;gap:8px"><button id="bTrem" type="button" style="flex:none">Les trémies de la pièce${(S.tremies || []).length ? ' (' + S.tremies.length + ')' : ''}</button><button id="bModif" type="button" class="sec" style="flex:none">Reprendre la pièce depuis le début</button></div></div>`;
+      <div class="lignes" style="margin-top:12px;flex-direction:column;gap:8px"><button id="bCom" type="button" class="sec" style="flex:none">Une ouverture commune avec une autre pièce</button><button id="bTrem" type="button" style="flex:none">Les trémies de la pièce${(S.tremies || []).length ? ' (' + S.tremies.length + ')' : ''}</button><button id="bModif" type="button" class="sec" style="flex:none">Reprendre la pièce depuis le début</button></div></div>`;
   }
   const el = [`<button type="button" style="flex:none" data-elem="mur">Le mur ${murChoisi + 1} lui-même (longueur, angle)</button>`];
   if (murChoisi === 0) {
@@ -1505,10 +1511,36 @@ function etapePieces() {
     const ong = $('#onglets');
     ong.innerHTML = niveaux.length > 1 ? niveaux.map((n) => `<button type="button" style="flex:none" data-niv="${n}"${n === niveauVu ? '' : ' class="sec"'}>${nomNiv(n)}</button>`).join('') : '';
     ong.querySelectorAll('[data-niv]').forEach((b) => b.addEventListener('click', () => { niveauVu = Number(b.dataset.niv); pieceChoisie = null; murChoisi = null; ouvChoisie = null; maj(); }));
-    $('#plan').innerHTML = planEnsembleSVG(etat, { niveau: niveaux.length > 1 ? niveauVu : undefined, selection: ajoutPiece, choisi: ouvChoisie, pieceChoisie, murChoisi: pieceChoisie != null && murChoisi != null ? { piece: pieceChoisie, mur: murChoisi } : null });
+    $('#plan').innerHTML = planEnsembleSVG(etat, { niveau: niveaux.length > 1 ? niveauVu : undefined, selection: ajoutPiece || liaison, seulesOuvertures: liaison, choisi: liaison ? choix : ouvChoisie, pieceChoisie, murChoisi: pieceChoisie != null && murChoisi != null ? { piece: pieceChoisie, mur: murChoisi } : null });
     const zone = $('#zone');
+    if (liaison) {
+      const refDe = (id) => { const [j, k] = id.split(':'); return { salle: Number(j), ref: k === 'entree' ? k : Number(k) }; };
+      const ps0 = poses(sl);
+      const ec = choix.length === 2 ? ecartCommune(sl, ps0, refDe(choix[0]), refDe(choix[1])) : null;
+      let info = '';
+      if (ec) {
+        const lignes = [];
+        if (ec.angle > 2) lignes.push(`Les deux murs ne sont pas parallèles (écart de ${fmt(ec.angle)}°).`);
+        if (Math.abs(ec.along) > 1.5) lignes.push(`Décalage de ${fmt(Math.abs(ec.along))} cm le long du mur.`);
+        if (Math.abs(ec.normal) > 1.5) lignes.push(`Décalage de ${fmt(Math.abs(ec.normal))} cm dans l'épaisseur du mur.`);
+        if (Math.abs(ec.largeur) > 1.5) lignes.push(`Largeurs différentes (${fmt(Math.abs(ec.largeur))} cm d'écart).`);
+        info = lignes.length
+          ? `<div class="carte" style="border-color:#ff6b6b"><p class="resume"><b>Ces deux ouvertures ne coïncident pas tout à fait.</b><br>${lignes.join('<br>')}<br>Vérifiez les mesures (distance au coin, longueurs des murs, épaisseurs). Vous pouvez quand même les relier.</p></div>`
+          : '<div class="carte"><p class="resume">Les deux ouvertures coïncident : tout est cohérent.</p></div>';
+      }
+      zone.innerHTML = `<p class="aide">Cette ouverture est commune à deux pièces ? Touchez-la dans une pièce, puis la même dans l'autre pièce (cercles rouges). Les ouvertures déjà reliées ne sont plus proposées.</p>
+        ${info}
+        ${choix.length === 2 ? '<div class="lignes" style="margin-bottom:12px"><button id="bRelier" type="button">Relier ces deux ouvertures</button></div>' : ''}
+        <div class="lignes"><button id="bNon" type="button" class="sec">Annuler</button></div>`;
+      $('#bRelier') && $('#bRelier').addEventListener('click', () => {
+        etat.communes = (etat.communes || []).concat([{ a: refDe(choix[0]), b: refDe(choix[1]) }]);
+        liaison = false; choix = []; sauver(); maj();
+      });
+      $('#bNon').addEventListener('click', () => { liaison = false; choix = []; maj(); });
+      return;
+    }
     if (ajoutPiece) {
-      const libres = ouvertureLibres(sl).filter((x) => x.libre);
+      const libres = ouvertureLibres(sl, etat.communes).filter((x) => x.libre);
       zone.innerHTML = libres.length
         ? `<p class="aide">Par quelle ouverture venez-vous de passer ? Touchez-la sur le plan (cercle rouge). Les ouvertures déjà reliées à une pièce ne sont plus proposées.</p>
            ${ouvChoisie ? '<div class="lignes" style="margin-bottom:12px"><button id="bGo" type="button">Mesurer la pièce suivante</button></div>' : ''}
@@ -1551,6 +1583,8 @@ function etapePieces() {
       ${BOUTONS_FICHIER}
       <div class="lignes"><button id="bAjout" type="button"${pieceChoisie != null ? ' class="sec"' : ''}>Ajouter une pièce</button></div>`;
     lierFichier();
+    const bc = $('#bCom');
+    if (bc) bc.addEventListener('click', () => { liaison = true; choix = []; pieceChoisie = null; murChoisi = null; maj(); });
     const bt = $('#bTrem');
     if (bt) bt.addEventListener('click', () => modifierPiece(pieceChoisie, { type: 'tremies' }));
     const bm = $('#bModif');
@@ -1572,6 +1606,15 @@ function etapePieces() {
     $('#bAjout').addEventListener('click', () => { ajoutPiece = true; ouvChoisie = null; maj(); });
   };
   $('#plan').addEventListener('click', (e) => {
+    if (liaison) {
+      const t = e.target.closest('[data-ref]');
+      if (!t) return;
+      const id = t.dataset.ref;
+      if (choix.includes(id)) choix = choix.filter((x) => x !== id);
+      else { choix = choix.filter((x) => x.split(':')[0] !== id.split(':')[0]); choix.push(id); if (choix.length > 2) choix.shift(); }
+      maj();
+      return;
+    }
     if (!ajoutPiece) {
       const q = e.target.closest('[data-piece]');
       if (q) { pieceChoisie = Number(q.dataset.piece); murChoisi = null; maj(); }
@@ -1582,7 +1625,7 @@ function etapePieces() {
     ouvChoisie = t.dataset.ref;
     maj();
   });
-  ajoutPiece = false; ouvChoisie = null; pieceChoisie = null; murChoisi = null;
+  liaison = false; choix = []; ajoutPiece = false; ouvChoisie = null; pieceChoisie = null; murChoisi = null;
   alignFait = false; alignInfo = ''; alignAlertes = [];
   maj();
 }

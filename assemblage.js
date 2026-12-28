@@ -294,8 +294,9 @@ export function aligner(sl, j) {
 }
 
 /** Ouvertures qu'on peut choisir pour relier une nouvelle pièce : portes et ouvertures libres, pas déjà reliées, pas une porte d'entrée. */
-export function ouvertureLibres(sl) {
+export function ouvertureLibres(sl, communes = []) {
   const prises = new Set(sl.filter((s) => s.lien).map((s) => `${s.lien.de}:${s.lien.ouv}`));
+  for (const c of communes || []) { prises.add(`${c.a.salle}:${c.a.ref}`); prises.add(`${c.b.salle}:${c.b.ref}`); }
   const res = [];
   sl.forEach((s, j) => {
     // La porte d'entrée du bâtiment (pièce de départ) donne sur l'extérieur : on peut y relier une terrasse, un jardin…
@@ -313,6 +314,33 @@ export function ouvertureLibres(sl) {
     });
   });
   return res;
+}
+
+/**
+ * Deux ouvertures a et b ({salle, ref}) censées être la même (une porte commune à deux pièces) :
+ * écart de position le long du mur et en épaisseur, différence de largeur et défaut de parallélisme (degrés).
+ */
+export function ecartCommune(sl, ps, a, b) {
+  const geo = (x) => {
+    const s = sl[x.salle], pose = ps[x.salle], ov = s && pose && ouvertureDe(s, x.ref);
+    if (!ov || !s.piece.ferme || ov.mur >= s.piece.murs.length) return null;
+    const loc = analyser(s.piece.murs, true).pts, n = s.piece.murs.length;
+    const p = appliquer(pose, loc[ov.mur]), q = appliquer(pose, loc[(ov.mur + 1) % n]);
+    const L = Math.hypot(q.x - p.x, q.y - p.y) || 1;
+    const u = { x: (q.x - p.x) / L, y: (q.y - p.y) / L };
+    const m = ov.o.distanceCoinGauche + ov.o.largeur / 2;
+    return { u, c: { x: p.x + u.x * m, y: p.y + u.y * m }, e: epMur(s, ov.mur), larg: ov.o.largeur };
+  };
+  const A = geo(a), B = geo(b);
+  if (!A || !B) return null;
+  const d = { x: B.c.x - A.c.x, y: B.c.y - A.c.y };
+  const dot = Math.max(-1, Math.min(1, A.u.x * B.u.x + A.u.y * B.u.y));
+  const out = { x: A.u.y, y: -A.u.x };
+  const e = A.e || B.e || 0;
+  return {
+    along: r2(d.x * A.u.x + d.y * A.u.y), normal: r2(d.x * out.x + d.y * out.y - e),
+    largeur: r2(B.larg - A.larg), angle: r2(Math.acos(-dot) / D2R),
+  };
 }
 
 /** Réglages de la porte d'entrée de la nouvelle pièce, vus de l'autre côté du mur. */
@@ -347,7 +375,8 @@ export function planEnsembleSVG(etat, opt = {}) {
   const ps = poses(sl);
   const poly = polygones(sl, ps);
   const bad = new Set(chevauchements(sl, ps).flat());
-  const libres = opt.selection ? ouvertureLibres(sl) : [];
+  const libres = opt.selection ? ouvertureLibres(sl, etat.communes).filter((x) => !opt.seulesOuvertures || (!x.tremie && x.ref !== 'entree')) : [];
+  const estChoisi = (id) => [].concat(opt.choisi || []).includes(id);
   const et = etagesSalles(sl);
   const tous = [];
   let svg = '';
@@ -409,7 +438,7 @@ export function planEnsembleSVG(etat, opt = {}) {
       if (sel) {
         const m = { x: (a.x + b.x) / 2 - nn.x * e / 2, y: (a.y + b.y) / 2 - nn.y * e / 2 };
         const id = `${j}:${k}`;
-        const choisi = opt.choisi === id;
+        const choisi = estChoisi(id);
         if (sel.libre) {
           svg += `<circle data-ref="${id}" cx="${r2(m.x)}" cy="${r2(m.y)}" r="${r2(police * (choisi ? 1.5 : 1.15))}" fill="${choisi ? '#ff6b6b' : 'rgba(255,107,107,.25)'}" stroke="#ff6b6b" stroke-width="${r2(trait * 1.6)}" style="cursor:pointer"/>`;
         } else {
@@ -429,7 +458,7 @@ export function planEnsembleSVG(etat, opt = {}) {
       const cx = g.reduce((q, p) => q + p.x, 0) / g.length, cy = g.reduce((q, p) => q + p.y, 0) / g.length;
       svg += `<text x="${r2(cx)}" y="${r2(cy + police * 0.3)}" fill="#c792ea" font-size="${r2(police * 0.85)}" font-weight="700" text-anchor="middle" pointer-events="none" ${FONT}>${texte}</text>`;
       if (ref != null && libre) {
-        const id = `${j}:${ref}`, choisi = opt.choisi === id;
+        const id = `${j}:${ref}`, choisi = estChoisi(id);
         svg += `<circle data-ref="${id}" cx="${r2(cx)}" cy="${r2(cy)}" r="${r2(police * (choisi ? 1.9 : 1.5))}" fill="${choisi ? '#ff6b6b' : 'rgba(255,107,107,.25)'}" stroke="#ff6b6b" stroke-width="${r2(trait * 1.6)}" style="cursor:pointer"/>`;
       }
     };

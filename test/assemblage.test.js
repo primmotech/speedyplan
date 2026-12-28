@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { salles, poses, polygones, chevauchements, corriger, ouvertureLibres, entreeDepuis } from '../assemblage.js';
+import { salles, poses, polygones, chevauchements, corriger, ouvertureLibres, entreeDepuis, ecartCommune } from '../assemblage.js';
 import { construireTout } from '../vue3d.js';
 import { planEnsembleSVG } from '../assemblage.js';
 
@@ -102,4 +102,16 @@ test("une terrasse se relie à la porte d'entrée, de l'autre côté du mur 1", 
   assert.ok(Math.max(...ys) <= -19.9, 'la pièce est au nord du mur 1, hors de la pièce 1');
   assert.equal(chevauchements(sl).length, 0);
   assert.equal(ouvertureLibres(sl).find((x) => x.ref === 'entree').libre, false);
+});
+
+test('ouverture commune : la porte de liaison coïncide ; un décalage est mesuré ; une commune la rend non libre', () => {
+  const e = etatDeux();
+  const sl = salles(e), ps = poses(sl);
+  const ec = ecartCommune(sl, ps, { salle: 0, ref: 0 }, { salle: 1, ref: 'entree' });
+  assert.ok(Math.abs(ec.along) < 0.01 && Math.abs(ec.normal) < 0.01 && ec.angle < 0.01, JSON.stringify(ec));
+  const e2 = etatDeux({ along: 7, normal: 3 });
+  const ec2 = ecartCommune(salles(e2), poses(salles(e2)), { salle: 0, ref: 0 }, { salle: 1, ref: 'entree' });
+  assert.ok(Math.abs(Math.abs(ec2.along) - 7) < 0.01 && Math.abs(ec2.normal - 3) < 0.01, JSON.stringify(ec2));
+  const libres = ouvertureLibres(sl, [{ a: { salle: 0, ref: 0 }, b: { salle: 1, ref: 'entree' } }]);
+  assert.equal(libres.find((x) => x.salle === 0 && x.ref === 0).libre, false);
 });
