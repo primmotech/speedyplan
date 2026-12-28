@@ -1,5 +1,5 @@
 import {
-  analyser, fermetureAuto, repartir, ajuster, orientationFacade, nomCardinal, capDepuisOrientation, norm360,
+  analyser, fermetureAuto, fermetureUnMur, repartir, ajuster, orientationFacade, nomCardinal, capDepuisOrientation, norm360,
 } from './geometry.js';
 import { planSVG, seuilSVG, legende, fmt } from './plan.js';
 import { construireTout, dessiner } from './vue3d.js';
@@ -473,9 +473,9 @@ function etapeMurs() {
     </div>
     <div id="sugg" hidden>
       <div class="carte sugg">
-        <h2>Fermer la pièce automatiquement ?</h2>
+        <h2 id="suggTitre">Fermer la pièce automatiquement ?</h2>
         <p id="suggTexte"></p>
-        <div class="grille">
+        <div class="grille" id="suggAngle">
           <div><label>Angle au coin de départ (°)</label><input data-k="piece.angleA" data-num type="text" inputmode="decimal"></div>
         </div>
       </div>
@@ -506,7 +506,7 @@ function etapeMurs() {
   $('#bDern').addEventListener('click', () => ajouter(true));
   $('#bFant').addEventListener('click', () => { voirFantome = !voirFantome; majMurs(); });
   $('#bAuto').addEventListener('click', () => {
-    const f = fermetureAuto(etat.piece.murs, etat.piece.angleA ?? 90);
+    const f = proposerFermeture();
     if (!f) return;
     etat.piece.murs.push(...f.murs);
     etat.piece.ferme = true;
@@ -582,10 +582,17 @@ function rendreLignes() {
   $('#titreAjout').textContent = `Mur ${murs.length + 1}`;
 }
 
+/** Fermeture proposée : un seul mur à déduire si possible, sinon deux (avec l'angle au coin de départ). */
+function proposerFermeture() {
+  const { murs, ferme } = etat.piece;
+  if (ferme || murs.length < 2) return null;
+  return fermetureUnMur(murs) || fermetureAuto(murs, etat.piece.angleA ?? 90);
+}
+
 function majMurs() {
   const { murs, ferme } = etat.piece;
   const nL = $('#nL'), nA = $('#nA');
-  const sugg0 = !ferme && murs.length >= 2 ? fermetureAuto(murs, etat.piece.angleA ?? 90) : null;
+  const sugg0 = proposerFermeture();
   const mesure = !ferme && nL ? { focus: focusMesure, longueur: nombre(nL.value), angle: nombre(nA.value) } : null;
   $('#plan').innerHTML = planSVG(etat, { mesure, fermeture: voirFantome && sugg0 ? sugg0.murs : null });
 
@@ -593,12 +600,18 @@ function majMurs() {
   const sugg = $('#sugg');
   sugg.hidden = ferme || murs.length < 2;
   if (!sugg.hidden) {
-    $('#bAuto').disabled = !sugg0;
-    $('#bFant').disabled = !sugg0;
+    $('#bAuto').hidden = !sugg0;
+    $('#bFant').hidden = !sugg0;
     $('#bFant').textContent = voirFantome ? 'Masquer' : 'Voir sur le dessin';
-    $('#suggTexte').innerHTML = sugg0
+    const un = sugg0 && sugg0.murs.length === 1;
+    $('#suggTitre').textContent = un ? 'Fermer la pièce avec le dernier mur ?' : 'Fermer la pièce automatiquement ?';
+    $('#suggAngle').hidden = un;
+    $('#suggTexte').innerHTML = un
+      ? `Dernier mur (mur ${murs.length + 1}) : <b>${fmt(sugg0.murs[0].longueur)} cm</b>, déduit des autres mesures.<br>Son angle avec le mur 1 : <b>${fmt(sugg0.murs[0].angle)}°</b>.`
+      : sugg0
       ? `Mur ${murs.length + 1} : <b>${fmt(sugg0.murs[0].longueur)} cm</b> (angle ${fmt(sugg0.murs[0].angle)}°)<br>Mur ${murs.length + 2} : <b>${fmt(sugg0.murs[1].longueur)} cm</b> (angle ${fmt(sugg0.murs[1].angle)}° avec le mur 1)`
       : 'Impossible avec ces angles : mesurez un mur de plus.';
+    if (sugg0 && !un) $('#suggTexte').innerHTML += '<br><small>Deux murs restent à déduire : pour cela, indiquez l\'angle au coin de départ, entre le dernier mur et le mur 1.</small>';
   }
   montrerAjout(!ferme);
   barre();

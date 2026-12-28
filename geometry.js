@@ -57,6 +57,23 @@ export function fermetureAuto(murs, angleA = 90) {
   };
 }
 
+/**
+ * Fermeture par UN seul mur : quand, après l'angle du dernier mur mesuré, la direction du mur suivant
+ * pointe déjà vers le coin de départ A (à `tol` degrés près), il ne manque que sa longueur.
+ * Son angle avec le mur 1 se déduit. Retourne { murs: [mur] } ou null.
+ */
+export function fermetureUnMur(murs, tol = 4) {
+  if (murs.length < 3) return null;
+  const { pts, cap } = sommets(murs);
+  const D = pts[pts.length - 1];
+  const L = Math.hypot(D.x, D.y);
+  if (L < 0.5) return null;
+  const versA = Math.atan2(-D.y, -D.x) / D2R;
+  if (Math.abs(normPM180(versA - cap)) > tol) return null;
+  const virage = normPM180(0 - cap); // le mur 1 part vers le cap 0
+  return { murs: [{ longueur: arrondi(L), angle: arrondi(180 - virage) }] };
+}
+
 /** Surface (shoelace) des n premiers sommets. */
 export function aire(pts) {
   let a = 0;

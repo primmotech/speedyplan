@@ -84,3 +84,18 @@ test('ajustement : angle non orthogonal conservé, somme rétablie', () => {
   const r = ajuster(murs);
   if (r) assert.ok(analyser(r, true).ecartAngle < 0.05);
 });
+
+import { fermetureUnMur } from '../geometry.js';
+test('fermeture par un seul mur : pièce en L, la dernière longueur se déduit', () => {
+  const murs = [107, 387, 199, 238, 92].map((l, i) => ({ longueur: l, angle: i === 4 ? 270 : 90 }));
+  const f = fermetureUnMur(murs);
+  assert.ok(f && f.murs.length === 1);
+  assert.equal(f.murs[0].longueur, 149);
+  assert.equal(f.murs[0].angle, 90);
+  const complet = analyser([...murs, ...f.murs], true);
+  assert.ok(complet.ecart < 0.5 && Math.abs(complet.ecartAngle) < 0.01);
+});
+test('fermeture par un seul mur : pas possible si la direction ne mène pas au coin de départ', () => {
+  const murs = [{ longueur: 400, angle: 90 }, { longueur: 300, angle: 90 }, { longueur: 100, angle: 90 }];
+  assert.equal(fermetureUnMur(murs), null);
+});
