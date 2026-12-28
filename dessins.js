@@ -265,9 +265,11 @@ export function murEpaisseur(valeurCm, type = 'porte') {
 export function ouvertureHaut(o) {
   const type = o.type || 'porte';
   const col = COUL[type];
-  const xg = 105, xd = 195, w = xd - xg, y = 60;
+  const xg = 105, xd = 195, w = xd - xg;
   const mode = o.mode || (type === 'fenetre' ? 'fixe' : 'battante');
   const interieur = o.ouverture !== 'exterieur';
+  // Vers l'extérieur, le battant monte : on descend le mur pour que l'arc reste dans le dessin.
+  const y = !interieur && mode !== 'coulissante' && mode !== 'fixe' ? (mode === 'double' ? 110 : 150) : 60;
   const gauche = o.charniere !== 'droite';
   const sens = interieur ? 1 : -1;
   let s = `<text x="20" y="22" fill="${C.doux}" font-size="12" ${FONT}>extérieur</text><text x="20" y="196" fill="${C.doux}" font-size="12" ${FONT}>intérieur (vous êtes ici, face au mur)</text>`;
