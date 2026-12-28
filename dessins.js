@@ -115,6 +115,8 @@ function hauteurEn(points, x, plat) {
  * mesure : largeur | hauteur | allege | distance | hmur | point | null (flèche rouge de la valeur en cours).
  * point : {x, h} en cours de saisie quand mesure = 'point'.
  */
+const texteNum = (x, y, n, k) => `<text x="${r(x)}" y="${r(y + 6 * k)}" fill="${C.doux}" font-size="${r(18 * k)}" font-weight="700" text-anchor="middle" opacity=".75" ${FONT}>${n}</text>`;
+
 export function murFace({ longueur, ouvs = [], courant = null, mesure = null, hauteur = HBASE, point = null, titre = null }) {
   const points = Array.isArray(hauteur)
     ? hauteur.filter((p) => p.x != null && p.h > 0).sort((a, b) => a.x - b.x)
@@ -127,7 +129,15 @@ export function murFace({ longueur, ouvs = [], courant = null, mesure = null, ha
   const hautMax = Math.max(plat, ...points.map((p) => p.h), point && point.h > 0 ? point.h : 0, HBASE * (variable && !points.length ? 1 : 0));
   const HMUR = hautMax; // le sol est à y = HMUR (y vers le bas)
   const m = 0.14 * Math.max(L, HMUR);
-  const W = L + 2 * m;
+  // Position pas encore mesurée : l'ouverture est posée sur le côté, dans un espace libre (sinon à droite du mur), pour ne pas cacher les autres.
+  let xDef = null, ext = 0;
+  if (courant && dCur == null) {
+    const libre = (x) => x >= 0 && x + dc.w <= L && ouvs.every((o) => { const w = dimsOuv(o).w; return x + dc.w + 5 <= o.distanceCoinGauche || x >= o.distanceCoinGauche + w + 5; });
+    const essais = [L - dc.w - 10, 10, ...ouvs.map((o) => o.distanceCoinGauche + dimsOuv(o).w + 10), ...ouvs.map((o) => o.distanceCoinGauche - dc.w - 10)];
+    xDef = essais.find(libre) ?? null;
+    if (xDef == null && ouvs.length) { xDef = L + 25; ext = dc.w + 25; }
+  }
+  const W = L + 2 * m + ext;
   const k = W / 300;
   const top = -34 * k, bot = HMUR + 46 * k;
   const R = (n) => r(n);
@@ -149,6 +159,7 @@ export function murFace({ longueur, ouvs = [], courant = null, mesure = null, ha
     const d = dimsOuv(o);
     const yBot = HMUR - d.allege, yTop = yBot - d.h;
     s += symbole(o, o.distanceCoinGauche, d.w, yTop, yBot, k);
+    if (o.num) s += texteNum(o.distanceCoinGauche + d.w / 2, (yTop + yBot) / 2, o.num, k);
   }
   const guideH = (xa, xb, y) => `<line x1="${R(xa)}" y1="${R(y)}" x2="${R(xb)}" y2="${R(y)}" stroke="${ROUGE}" stroke-dasharray="3 3"/>`;
   const guideV = (x, ya, yb) => `<line x1="${R(x)}" y1="${R(ya)}" x2="${R(x)}" y2="${R(yb)}" stroke="${ROUGE}" stroke-dasharray="3 3"/>`;
@@ -156,9 +167,10 @@ export function murFace({ longueur, ouvs = [], courant = null, mesure = null, ha
   const fl = (x1, y1, x2, y2) => fleche(x1, y1, x2, y2, 3, R(11 * k));
   // Ouverture en cours.
   if (courant) {
-    const x0 = dCur != null ? dCur : (L - dc.w) / 2;
+    const x0 = dCur != null ? dCur : (xDef ?? (L - dc.w) / 2);
     const yBot = HMUR - dc.allege, yTop = yBot - dc.h;
     s += symbole(courant, x0, dc.w, yTop, yBot, k);
+    if (courant.num) s += texteNum(x0 + dc.w / 2, (yTop + yBot) / 2, courant.num, k);
     if (mesure === 'largeur') {
       const y = yBot + 15 * k;
       s += guideV(x0, yBot, y + 4 * k) + guideV(x0 + dc.w, yBot, y + 4 * k) + fl(x0, y, x0 + dc.w, y) + tx(x0 + dc.w / 2, y + 23 * k, valeur(courant.largeur));

@@ -133,8 +133,9 @@ function ctxMur(i, exclu) {
     const p = porte();
     if (p.largeur > 0 && p.distanceCoinGauche != null) ouvs.push({ type: 'porte', mode: 'battante', ...p });
   }
-  for (const o of etat.ouvertures) {
-    if (o.mur === i && o !== exclu && o.type && o.largeur > 0 && o.distanceCoinGauche != null) ouvs.push(o);
+  const surMur = etat.ouvertures.filter((x) => x.mur === i);
+  for (const o of surMur) {
+    if (o !== exclu && o.type && o.largeur > 0 && o.distanceCoinGauche != null) ouvs.push({ ...o, num: surMur.indexOf(o) + 1 });
   }
   return { longueur: m ? m.longueur : undefined, ouvs, hauteur: hauteurPour(i), titre: m ? `Mur ${i + 1} · ${fmt(m.longueur)} cm` : undefined };
 }
@@ -712,11 +713,14 @@ function etapeEpaisseurOuv(o) {
 }
 
 function etapeOuvMesure(o, mesure, label, k, aide) {
+  const surMur = etat.ouvertures.filter((x) => x.mur === o.mur);
+  const manque = surMur.slice(0, surMur.indexOf(o)).map((x, j) => (x.largeur > 0 && x.distanceCoinGauche != null ? 0 : j + 1)).filter(Boolean);
+  if (manque.length) aide += ` Attention : l'ouverture ${manque.join(', ')} de ce mur n'a pas encore toutes ses mesures (largeur ou position) : elle n'est pas dessinée.`;
   const dist = k === 'distanceCoinGauche';
   ecranMesure({
     aide,
     planMur: o.mur,
-    dessin: () => ouvFace(mesure, o, ctxMur(o.mur, o)),
+    dessin: () => ouvFace(mesure, { ...o, num: surMur.indexOf(o) + 1 }, ctxMur(o.mur, o)),
     corps: champ(label, chem(o, k), 'num') + (dist ? ALERTE : ''),
     apres: dist ? () => montrerAlerte(depassement(o.distanceCoinGauche, o.largeur, etat.piece.murs[o.mur] && etat.piece.murs[o.mur].longueur)) : undefined,
   });
