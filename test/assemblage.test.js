@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { salles, poses, polygones, chevauchements, corriger, ouvertureLibres, entreeDepuis, ecartCommune } from '../assemblage.js';
+import { salles, poses, polygones, chevauchements, corriger, ouvertureLibres, entreeDepuis, ecartCommune, ouverturesVoisines, miroirOuverture, communesProbables } from '../assemblage.js';
 import { construireTout } from '../vue3d.js';
 import { planEnsembleSVG } from '../assemblage.js';
 
@@ -114,4 +114,25 @@ test('ouverture commune : la porte de liaison coïncide ; un décalage est mesur
   assert.ok(Math.abs(Math.abs(ec2.along) - 7) < 0.01 && Math.abs(ec2.normal - 3) < 0.01, JSON.stringify(ec2));
   const libres = ouvertureLibres(sl, [{ a: { salle: 0, ref: 0 }, b: { salle: 1, ref: 'entree' } }]);
   assert.equal(libres.find((x) => x.salle === 0 && x.ref === 0).libre, false);
+});
+
+test('une autre porte du mur partagé est proposée depuis la pièce voisine, côté miroir', () => {
+  const e = etatDeux();
+  e.pieces[0].ouvertures.push({ ...porteX, largeur: 60, distanceCoinGauche: 210, charniere: 'gauche', ouverture: 'interieur' });
+  e.pieces[0].nbOuv = { 1: 2 };
+  const v = ouverturesVoisines(salles(e), 1, 0);
+  assert.equal(v.length, 1);
+  assert.ok(Math.abs(v[0].distanceCoinGauche - 20) < 0.01, String(v[0].distanceCoinGauche));
+  const m = miroirOuverture(v[0].o, 0, v[0].distanceCoinGauche);
+  assert.equal(m.charniere, 'droite');
+  assert.equal(m.ouverture, 'exterieur');
+  // pas proposée sur un mur qui n'est pas en vis-à-vis
+  assert.equal(ouverturesVoisines(salles(e), 1, 2).length, 0);
+  // reprise → plus libre ; et si les deux côtés sont mesurés, la détection automatique les relie
+  const sl = salles(e);
+  e.ouvertures.push(m);
+  const sl2 = salles(e);
+  const pr = communesProbables(sl2, []);
+  assert.equal(pr.length, 1);
+  assert.deepEqual(pr[0].a, { salle: 0, ref: 1 });
 });

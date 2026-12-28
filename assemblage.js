@@ -343,6 +343,63 @@ export function ecartCommune(sl, ps, a, b) {
   };
 }
 
+const inv = (v) => (v === 'gauche' ? 'droite' : v === 'droite' ? 'gauche' : v === 'interieur' ? 'exterieur' : v === 'exterieur' ? 'interieur' : v);
+
+/** Une ouverture vue de l'autre côté du mur (même ouverture, mesurée depuis la pièce voisine). */
+export function miroirOuverture(o, mur, distanceCoinGauche) {
+  return {
+    mur, type: o.type, mode: o.mode ?? null, epaisseur: o.epaisseur ?? null, largeur: o.largeur, hauteur: o.hauteur ?? null, allege: o.allege ?? null,
+    distanceCoinGauche, vitreHaut: !!o.vitreHaut, vitreBas: !!o.vitreBas, ouverture: inv(o.ouverture || 'interieur'), charniere: inv(o.charniere || 'gauche'), coulisse: inv(o.coulisse || 'gauche'),
+  };
+}
+
+/**
+ * Ouvertures déjà mesurées dans une autre pièce (même niveau) qui tombent sur le mur « mur » de la pièce « cur » :
+ * murs en vis-à-vis, ouverture située le long de ce mur. Chacune : { salle, ref, o, distanceCoinGauche }.
+ */
+export function ouverturesVoisines(sl, cur, mur, communes = []) {
+  const ps = poses(sl), et = etagesSalles(sl);
+  const S = sl[cur];
+  if (!S || !ps[cur] || !S.piece.ferme || mur >= S.piece.murs.length) return [];
+  const loc = analyser(S.piece.murs, true).pts, n = S.piece.murs.length;
+  const p = appliquer(ps[cur], loc[mur]), q = appliquer(ps[cur], loc[(mur + 1) % n]);
+  const L = Math.hypot(q.x - p.x, q.y - p.y) || 1;
+  const u = { x: (q.x - p.x) / L, y: (q.y - p.y) / L }, out = { x: u.y, y: -u.x };
+  const res = [];
+  for (const lib of ouvertureLibres(sl, communes)) {
+    if (!lib.libre || lib.tremie || lib.ref === 'entree' || lib.salle === cur || et[lib.salle] !== et[cur] || !ps[lib.salle]) continue;
+    const T = sl[lib.salle], o = lib.o;
+    if (!T.piece.ferme || !(o.largeur > 0) || o.distanceCoinGauche == null) continue;
+    const lt = analyser(T.piece.murs, true).pts, m = T.piece.murs.length;
+    const a = appliquer(ps[lib.salle], lt[o.mur]), b = appliquer(ps[lib.salle], lt[(o.mur + 1) % m]);
+    const Lt = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+    const v = { x: (b.x - a.x) / Lt, y: (b.y - a.y) / Lt };
+    if (-(u.x * v.x + u.y * v.y) < Math.cos(5 * D2R)) continue; // murs en vis-à-vis
+    const c = { x: a.x + v.x * (o.distanceCoinGauche + o.largeur / 2), y: a.y + v.y * (o.distanceCoinGauche + o.largeur / 2) };
+    const perp = (c.x - p.x) * out.x + (c.y - p.y) * out.y; // distance, vers l'extérieur, du mur courant à l'ouverture voisine
+    const e = epMur(S, mur) || epMur(T, o.mur);
+    if (perp < -5 || perp > 60 || (e && Math.abs(perp - e) > 15)) continue;
+    const t = (c.x - p.x) * u.x + (c.y - p.y) * u.y;
+    if (t < 0 || t > L) continue;
+    res.push({ salle: lib.salle, ref: lib.ref, o, distanceCoinGauche: Math.max(0, r2(t - o.largeur / 2)) });
+  }
+  return res;
+}
+
+/** Paires d'ouvertures libres de deux pièces qui coïncident déjà (mesurées des deux côtés) : à relier d'office. */
+export function communesProbables(sl, communes = []) {
+  const ps = poses(sl), et = etagesSalles(sl);
+  const libres = ouvertureLibres(sl, communes).filter((x) => x.libre && !x.tremie && x.ref !== 'entree');
+  const res = [], pris = new Set();
+  for (let i = 0; i < libres.length; i++) for (let k = i + 1; k < libres.length; k++) {
+    const A = libres[i], B = libres[k];
+    if (A.salle === B.salle || et[A.salle] !== et[B.salle] || pris.has(i) || pris.has(k)) continue;
+    const ec = ecartCommune(sl, ps, { salle: A.salle, ref: A.ref }, { salle: B.salle, ref: B.ref });
+    if (ec && ec.angle <= 5 && Math.abs(ec.along) <= 20 && Math.abs(ec.normal) <= 15 && Math.abs(ec.largeur) <= 15) { res.push({ a: { salle: A.salle, ref: A.ref }, b: { salle: B.salle, ref: B.ref } }); pris.add(i); pris.add(k); }
+  }
+  return res;
+}
+
 /** Réglages de la porte d'entrée de la nouvelle pièce, vus de l'autre côté du mur. */
 export function entreeDepuis(o, epaisseur) {
   const inv = (v) => (v === 'gauche' ? 'droite' : v === 'droite' ? 'gauche' : v === 'interieur' ? 'exterieur' : v === 'exterieur' ? 'interieur' : v);
