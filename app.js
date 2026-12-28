@@ -154,11 +154,11 @@ const ETAPES_BASE = [
   { t: 'Orientation', f: etapeBoussole },
   { t: 'Seuil', f: etapeSeuil },
   { t: 'Épaisseur du mur', f: etapeEpaisseur },
+  { t: 'Position de la porte', f: () => etapePorteMesure('distance', 'Du coin gauche au bord gauche de la porte (cm)', 'entree.porte.distanceCoinGauche', 'À l\'intérieur, face à la porte : le coin gauche est celui que vous avez à votre main gauche. C\'est aussi le coin où vous finirez la mesure.') },
   { t: 'Largeur de la porte', f: () => etapePorteMesure('largeur', 'Largeur de la porte (cm)', 'entree.porte.largeur', 'Mesurez la largeur de la porte, cadre compris ou non, comme vous le souhaitez, mais toujours pareil.') },
   { t: 'Hauteur de la porte', f: () => etapePorteMesure('hauteur', 'Hauteur de la porte (cm)', 'entree.porte.hauteur', 'Mesurez la hauteur de la porte, du sol au haut du cadre.') },
   { t: 'Vitrage', f: etapeVitrage },
   { t: 'Ouverture', f: etapeOuverture },
-  { t: 'Position de la porte', f: () => etapePorteMesure('distance', 'Du coin gauche au bord gauche de la porte (cm)', 'entree.porte.distanceCoinGauche', 'À l\'intérieur, face à la porte : le coin gauche est celui que vous avez à votre main gauche. C\'est aussi le coin où vous finirez la mesure.') },
   { t: 'Murs', f: etapeMurs },
 ];
 
@@ -400,11 +400,12 @@ function longueurMur1() {
 
 function etapePorteMesure(mesure, label, chemin, aide) {
   const dist = mesure === 'distance';
+  const ctrl = dist || mesure === 'largeur';
   ecranMesure({
     aide,
     dessin: () => porteFace(mesure, porte(), ctxMur(0, 'entree')),
-    corps: champ(label, chemin, 'num') + (dist ? ALERTE : ''),
-    apres: dist ? () => montrerAlerte(depassement(porte().distanceCoinGauche, porte().largeur, longueurMur1())) : undefined,
+    corps: champ(label, chemin, 'num') + (ctrl ? ALERTE : ''),
+    apres: ctrl ? () => montrerAlerte(depassement(porte().distanceCoinGauche, porte().largeur, longueurMur1())) : undefined,
   });
   if (etat.lien && mesure === 'distance') {
     app.insertAdjacentHTML('beforeend', '<div class="lignes" style="margin-top:16px"><button id="bAnnulPiece" type="button" class="danger">Annuler cette pièce</button></div>');
@@ -717,7 +718,7 @@ function etapeOuvMesure(o, mesure, label, k, aide) {
   const surMur = etat.ouvertures.filter((x) => x.mur === o.mur);
   const manque = surMur.slice(0, surMur.indexOf(o)).map((x, j) => (x.largeur > 0 && x.distanceCoinGauche != null ? 0 : j + 1)).filter(Boolean);
   if (manque.length) aide += ` Attention : l'ouverture ${manque.join(', ')} de ce mur n'a pas encore toutes ses mesures (largeur ou position) : elle n'est pas dessinée.`;
-  const dist = k === 'distanceCoinGauche';
+  const dist = k === 'distanceCoinGauche' || k === 'largeur';
   ecranMesure({
     aide,
     planMur: o.mur,
@@ -794,12 +795,12 @@ function etapesOuverture(o, i, j, total) {
   if (!o.type) return E;
   const nom = o.type === 'fenetre' ? 'la fenêtre' : o.type === 'porte' ? 'la porte' : 'l\'ouverture';
   E.push({ t: `${pre} · épaisseur`, f: () => etapeEpaisseurOuv(o) });
+  E.push({ t: `${pre} · position`, f: () => etapeOuvMesure(o, 'distance', 'Du coin gauche au bord gauche (cm)', 'distanceCoinGauche', `Face au mur ${i + 1}, à l'intérieur : le coin gauche est celui qui touche le mur précédent (le mur ${((i + etat.piece.murs.length - 1) % etat.piece.murs.length) + 1}).`) });
   E.push({ t: `${pre} · largeur`, f: () => etapeOuvMesure(o, 'largeur', 'Largeur (cm)', 'largeur', `Mesurez la largeur de ${nom}.`) });
   E.push({ t: `${pre} · hauteur`, f: () => etapeOuvMesure(o, 'hauteur', 'Hauteur (cm)', 'hauteur', `Mesurez la hauteur de ${nom}.`) });
   if (o.type === 'fenetre') {
     E.push({ t: `${pre} · allège`, f: () => etapeOuvMesure(o, 'allege', 'Hauteur d\'allège (cm)', 'allege', 'Mesurez la hauteur d\'allège : du sol au bas de la fenêtre.') });
   }
-  E.push({ t: `${pre} · position`, f: () => etapeOuvMesure(o, 'distance', 'Du coin gauche au bord gauche (cm)', 'distanceCoinGauche', `Face au mur ${i + 1}, à l'intérieur : le coin gauche est celui qui touche le mur précédent (le mur ${((i + etat.piece.murs.length - 1) % etat.piece.murs.length) + 1}).`) });
   if (o.type === 'porte') E.push({ t: `${pre} · vitrage`, f: () => etapeVitrageOuv(o) });
   if (o.type !== 'ouverture') E.push({ t: `${pre} · ouverture`, f: () => etapeModeOuv(o) });
   return E;
