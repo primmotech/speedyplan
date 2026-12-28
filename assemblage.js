@@ -1,0 +1,276 @@
+// Assemblage de plusieurs pièces : chaque pièce nouvelle s'attache à une ouverture d'une pièce déjà mesurée.
+// Fonctions pures (testables avec Node) + dessin SVG du plan d'ensemble.
+import { analyser } from './geometry.js';
+import { contourExterieur, listeOuvertures } from './plan.js';
+
+const D2R = Math.PI / 180;
+const r2 = (n) => Math.round(n * 100) / 100;
+const FONT = 'font-family="system-ui,sans-serif"';
+
+/** Les pièces, de la première à la pièce en cours de mesure (toujours la dernière). */
+export function salles(etat) {
+  const courante = {
+    piece: etat.piece, entree: etat.entree, ouvertures: etat.ouvertures, nbOuv: etat.nbOuv,
+    epaisseurs: etat.epaisseurs, hauteurs: etat.hauteurs, lien: etat.lien || null,
+  };
+  return [...(etat.pieces || []), courante];
+}
+
+/** Une pièce vue comme un état complet (pour planSVG, construire…). */
+export const vue = (etat, salle) => ({ ...etat, ...salle });
+
+const epMur = (s, i) => {
+  const e = s.epaisseurs && s.epaisseurs[i];
+  if (e > 0) return e;
+  return 0;
+};
+
+/** Repère d'un mur de la pièce s : début p, fin q, vecteur u le long du mur, n sortant. */
+function repere(s, i) {
+  const n = s.piece.murs.length;
+  const P = analyser(s.piece.murs, true).pts;
+  const p = P[i], q = P[(i + 1) % n];
+  const L = Math.hypot(q.x - p.x, q.y - p.y) || 1;
+  const u = { x: (q.x - p.x) / L, y: (q.y - p.y) / L };
+  return { p, q, L, u, n: { x: u.y, y: -u.x } };
+}
+
+/** Ouverture « ref » d'une pièce : { o, mur } (ref = indice dans la liste des ouvertures, ou 'entree'). */
+export function ouvertureDe(s, ref) {
+  if (ref === 'entree') return { o: { type: 'porte', mode: 'battante', ...s.entree.porte }, mur: 0 };
+  const o = s.ouvertures[ref];
+  return o ? { o, mur: o.mur } : null;
+}
+
+const COMPOSE = (b, a) => ({ // a puis b
+  c: b.c * a.c - b.s * a.s, s: b.s * a.c + b.c * a.s,
+  tx: b.c * a.tx - b.s * a.ty + b.tx, ty: b.s * a.tx + b.c * a.ty + b.ty,
+});
+export const appliquer = (pose, p) => ({ x: pose.c * p.x - pose.s * p.y + pose.tx, y: pose.s * p.x + pose.c * p.y + pose.ty });
+
+/** Position de chaque pièce dans le repère de la pièce 1 (null si le lien est impossible à calculer). */
+export function poses(sl) {
+  const res = [{ c: 1, s: 0, tx: 0, ty: 0 }];
+  for (let j = 1; j < sl.length; j++) {
+    const Y = sl[j], lien = Y.lien;
+    res.push(null);
+    if (!lien || !sl[lien.de] || !res[lien.de] || !Y.piece.ferme || Y.piece.murs.length < 3) continue;
+    const X = sl[lien.de];
+    const ov = ouvertureDe(X, lien.ouv);
+    if (!ov || X.piece.murs.length < 3) continue;
+    const { p, u, n } = repere(X, ov.mur);
+    const o = ov.o;
+    const dec = lien.decalage || { along: 0, normal: 0 };
+    const e = epMur(X, ov.mur) || Y.entree.epaisseurMur || 0;
+    const cX = { x: p.x + u.x * (o.distanceCoinGauche + o.largeur / 2), y: p.y + u.y * (o.distanceCoinGauche + o.largeur / 2) };
+    const T = { x: cX.x + n.x * (e + dec.normal) + u.x * dec.along, y: cX.y + n.y * (e + dec.normal) + u.y * dec.along };
+    const c = -u.x, s = -u.y; // le mur 1 de Y suit le mur de X en sens inverse
+    const pY = Y.entree.porte;
+    const cy = { x: (pY.distanceCoinGauche || 0) + (pY.largeur || o.largeur) / 2, y: 0 };
+    const t = { x: T.x - (c * cy.x - s * cy.y), y: T.y - (s * cy.x + c * cy.y) };
+    res[j] = COMPOSE(res[lien.de], { c, s, tx: t.x, ty: t.y });
+  }
+  return res;
+}
+
+/** Contours intérieurs (repère global) de chaque pièce. */
+export function polygones(sl, ps) {
+  return sl.map((s, j) => {
+    if (!ps[j] || !s.piece.ferme || s.piece.murs.length < 3) return null;
+    const n = s.piece.murs.length;
+    return analyser(s.piece.murs, true).pts.slice(0, n).map((p) => appliquer(ps[j], p));
+  });
+}
+
+function segCroise(a, b, c, d) {
+  const rx = b.x - a.x, ry = b.y - a.y, sx = d.x - c.x, sy = d.y - c.y;
+  const den = rx * sy - ry * sx;
+  if (Math.abs(den) < 1e-9) return false;
+  const t = ((c.x - a.x) * sy - (c.y - a.y) * sx) / den;
+  const u = ((c.x - a.x) * ry - (c.y - a.y) * rx) / den;
+  const e = 0.002;
+  return t > e && t < 1 - e && u > e && u < 1 - e;
+}
+function dansPoly(p, poly) {
+  let dedans = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[i], b = poly[j];
+    if ((a.y > p.y) !== (b.y > p.y) && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) dedans = !dedans;
+  }
+  return dedans;
+}
+function distSeg(p, a, b) {
+  const dx = b.x - a.x, dy = b.y - a.y;
+  const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1)));
+  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+}
+const franchement = (p, poly) => dansPoly(p, poly) && poly.every((a, i) => distSeg(p, a, poly[(i + 1) % poly.length]) > 2);
+
+/** Deux contours intérieurs se chevauchent-ils ? */
+export function seChevauchent(A, B) {
+  for (let i = 0; i < A.length; i++) {
+    for (let k = 0; k < B.length; k++) {
+      if (segCroise(A[i], A[(i + 1) % A.length], B[k], B[(k + 1) % B.length])) return true;
+    }
+  }
+  return A.some((p) => franchement(p, B)) || B.some((p) => franchement(p, A));
+}
+
+/** Couples de pièces qui se chevauchent : [[a, b], …] avec a < b. */
+export function chevauchements(sl, ps = poses(sl)) {
+  const poly = polygones(sl, ps);
+  const res = [];
+  for (let a = 0; a < sl.length; a++) {
+    for (let b = a + 1; b < sl.length; b++) {
+      if (poly[a] && poly[b] && seChevauchent(poly[a], poly[b])) res.push([a, b]);
+    }
+  }
+  return res;
+}
+
+/**
+ * Correction proposée pour la pièce b : le plus petit décalage (le long du mur partagé, ou en l'éloignant)
+ * qui supprime tous ses chevauchements. Renvoie { along, normal } (nouveau décalage total) ou null.
+ */
+export function corriger(sl, b) {
+  const Y = sl[b];
+  if (!Y || !Y.lien) return null;
+  const X = sl[Y.lien.de];
+  const ov = X && ouvertureDe(X, Y.lien.ouv);
+  if (!ov) return null;
+  const reste = (Y.entree.porte.largeur || ov.o.largeur) / 2 + ov.o.largeur / 2 - 30;
+  const base = Y.lien.decalage || { along: 0, normal: 0 };
+  const essais = [];
+  for (let da = -120; da <= 120; da += 2) {
+    for (let dn = -40; dn <= 40; dn += 2) {
+      if (Math.abs(base.along + da) > Math.max(reste, 10) || base.normal + dn < 0) continue;
+      essais.push({ da, dn, d: Math.hypot(da, dn) });
+    }
+  }
+  essais.sort((p, q) => p.d - q.d);
+  for (const { da, dn } of essais) {
+    const dec = { along: base.along + da, normal: base.normal + dn };
+    const copie = sl.map((s, j) => (j === b ? { ...s, lien: { ...s.lien, decalage: dec } } : s));
+    if (!chevauchements(copie).some((c) => c.includes(b))) return { along: r2(dec.along), normal: r2(dec.normal) };
+  }
+  return null;
+}
+
+/** Ouvertures qu'on peut choisir pour relier une nouvelle pièce : portes et ouvertures libres, pas déjà reliées, pas une porte d'entrée. */
+export function ouvertureLibres(sl) {
+  const prises = new Set(sl.filter((s) => s.lien).map((s) => `${s.lien.de}:${s.lien.ouv}`));
+  const res = [];
+  sl.forEach((s, j) => {
+    (s.ouvertures || []).forEach((o, k) => {
+      if (o.type !== 'porte' && o.type !== 'ouverture') return;
+      if (!(o.largeur > 0) || o.distanceCoinGauche == null || o.mur >= s.piece.murs.length) return;
+      res.push({ salle: j, ref: k, libre: !prises.has(`${j}:${k}`), o });
+    });
+  });
+  return res;
+}
+
+/** Réglages de la porte d'entrée de la nouvelle pièce, vus de l'autre côté du mur. */
+export function entreeDepuis(o, epaisseur) {
+  const inv = (v) => (v === 'gauche' ? 'droite' : v === 'droite' ? 'gauche' : v === 'interieur' ? 'exterieur' : v === 'exterieur' ? 'interieur' : v);
+  return {
+    epaisseurMur: epaisseur ?? o.epaisseur ?? null,
+    porte: {
+      largeur: o.largeur, hauteur: o.hauteur, vitreHaut: !!o.vitreHaut, vitreBas: !!o.vitreBas,
+      ouverture: inv(o.ouverture || 'interieur'), charniere: inv(o.charniere || 'gauche'),
+      distanceCoinGauche: null, type: o.type, mode: o.mode || (o.type === 'porte' ? 'battante' : null),
+      coulisse: inv(o.coulisse),
+    },
+  };
+}
+
+/** Description d'un décalage pour l'écran (vu de la pièce d'origine, face au mur partagé). */
+export function texteDecalage(dec, base = { along: 0, normal: 0 }) {
+  const da = dec.along - base.along, dn = dec.normal - base.normal;
+  const morceaux = [];
+  if (Math.abs(da) >= 1) morceaux.push(`${Math.round(Math.abs(da))} cm le long du mur, vers la ${da > 0 ? 'droite' : 'gauche'} (vu de la pièce d'origine, face au mur)`);
+  if (Math.abs(dn) >= 1) morceaux.push(`${Math.round(Math.abs(dn))} cm ${dn > 0 ? 'plus loin du mur' : 'plus près du mur'}`);
+  return morceaux.join(' et ');
+}
+
+/**
+ * Plan d'ensemble en SVG. opt.selection : les ouvertures libres sont cliquables (data-ref="salle:ref").
+ * opt.choisi : "salle:ref" mis en évidence. Vue : mur d'entrée de la pièce 1 en haut, comme les plans.
+ */
+export function planEnsembleSVG(etat, opt = {}) {
+  const sl = salles(etat);
+  const ps = poses(sl);
+  const poly = polygones(sl, ps);
+  const bad = new Set(chevauchements(sl, ps).flat());
+  const libres = opt.selection ? ouvertureLibres(sl) : [];
+  const tous = [];
+  let svg = '';
+  const exts = sl.map((s, j) => {
+    if (!poly[j]) return null;
+    const ep = (i) => epMur(s, i);
+    const n = s.piece.murs.length;
+    const loc = analyser(s.piece.murs, true).pts.slice(0, n);
+    const E = contourExterieur(loc, ep).map((p) => appliquer(ps[j], p));
+    tous.push(...E, ...poly[j]);
+    return E;
+  });
+  if (!tous.length) return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 120"></svg>';
+  const xs = tous.map((p) => p.x), ys = tous.map((p) => p.y);
+  const taille = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), 200);
+  const police = taille / 26, trait = taille / 170;
+  const marge = police * 2.5;
+  const minX = Math.min(...xs) - marge, minY = Math.min(...ys) - marge;
+  const W = Math.max(...xs) + marge - minX, H = Math.max(...ys) + marge - minY;
+  const P = (p) => `${r2(p.x)},${r2(p.y)}`;
+
+  sl.forEach((s, j) => {
+    if (!poly[j]) return;
+    const mal = bad.has(j);
+    svg += `<polygon points="${exts[j].map(P).join(' ')}" fill="rgba(76,194,255,.30)" stroke="none"/>`;
+    svg += `<polygon points="${poly[j].map(P).join(' ')}" fill="${mal ? 'rgba(255,107,107,.30)' : '#18222c'}" stroke="${mal ? '#ff6b6b' : '#4cc2ff'}" stroke-width="${r2(trait * 1.4)}"/>`;
+    const cx = poly[j].reduce((a, p) => a + p.x, 0) / poly[j].length, cy = poly[j].reduce((a, p) => a + p.y, 0) / poly[j].length;
+    svg += `<text x="${r2(cx)}" y="${r2(cy)}" fill="#e6edf3" font-size="${r2(police)}" font-weight="700" text-anchor="middle" dominant-baseline="middle" ${FONT}>Pièce ${j + 1}</text>`;
+  });
+
+  // Ouvertures de chaque pièce (la porte d'entrée de Pièce n>1 est celle de la pièce d'origine : on ne la redessine pas).
+  sl.forEach((s, j) => {
+    if (!poly[j]) return;
+    const n = s.piece.murs.length;
+    const liste = listeOuvertures(vue(etat, s), n);
+    liste.forEach(({ o, mur }) => {
+      const k = (s.ouvertures || []).indexOf(o);
+      if (k < 0 && j > 0) return;
+      const loc = analyser(s.piece.murs, true).pts;
+      const p = appliquer(ps[j], loc[mur]), q = appliquer(ps[j], loc[(mur + 1) % n]);
+      const L = Math.hypot(q.x - p.x, q.y - p.y) || 1;
+      const u = { x: (q.x - p.x) / L, y: (q.y - p.y) / L };
+      const nn = { x: -u.y, y: u.x };
+      const e = Math.max(epMur(s, mur), 8);
+      const a = { x: p.x + u.x * o.distanceCoinGauche, y: p.y + u.y * o.distanceCoinGauche };
+      const b = { x: p.x + u.x * (o.distanceCoinGauche + o.largeur), y: p.y + u.y * (o.distanceCoinGauche + o.largeur) };
+      const couleur = o.type === 'fenetre' ? '#7fd6ff' : o.type === 'ouverture' ? '#3fb97f' : '#f0b429';
+      const A2 = { x: a.x - nn.x * e, y: a.y - nn.y * e }, B2 = { x: b.x - nn.x * e, y: b.y - nn.y * e };
+      svg += `<polygon points="${[a, b, B2, A2].map(P).join(' ')}" fill="${couleur}" fill-opacity="${o.type === 'ouverture' ? 0.35 : 0.8}"/>`;
+      const sel = k >= 0 ? libres.find((x) => x.salle === j && x.ref === k) : null;
+      if (sel) {
+        const m = { x: (a.x + b.x) / 2 - nn.x * e / 2, y: (a.y + b.y) / 2 - nn.y * e / 2 };
+        const id = `${j}:${k}`;
+        const choisi = opt.choisi === id;
+        if (sel.libre) {
+          svg += `<circle data-ref="${id}" cx="${r2(m.x)}" cy="${r2(m.y)}" r="${r2(police * (choisi ? 1.5 : 1.15))}" fill="${choisi ? '#ff6b6b' : 'rgba(255,107,107,.25)'}" stroke="#ff6b6b" stroke-width="${r2(trait * 1.6)}" style="cursor:pointer"/>`;
+        } else {
+          svg += `<text x="${r2(m.x - nn.x * police * 1.2)}" y="${r2(m.y - nn.y * police * 1.2)}" fill="#3fb97f" font-size="${r2(police)}" text-anchor="middle" dominant-baseline="middle" ${FONT}>↔</text>`;
+        }
+      }
+    });
+  });
+
+  // Flèche du nord (repère de la pièce 1 : nord = (sin α, cos α), α = direction visée vers la porte).
+  if (etat.azimut != null) {
+    const al = etat.azimut * D2R, vx = Math.sin(al), vy = Math.cos(al);
+    const R = police * 2, cx = minX + W - R * 1.5, cy = minY + R * 1.6;
+    svg += `<line x1="${r2(cx - vx * R * 0.6)}" y1="${r2(cy - vy * R * 0.6)}" x2="${r2(cx + vx * R)}" y2="${r2(cy + vy * R)}" stroke="#e6edf3" stroke-width="${r2(trait * 1.3)}"/>`;
+    svg += `<text x="${r2(cx + vx * R * 1.5)}" y="${r2(cy + vy * R * 1.5)}" fill="#e6edf3" font-size="${r2(police * 0.9)}" font-weight="700" text-anchor="middle" dominant-baseline="middle" ${FONT}>N</text>`;
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${r2(minX)} ${r2(minY)} ${r2(W)} ${r2(H)}">${svg}</svg>`;
+}

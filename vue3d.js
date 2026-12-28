@@ -2,6 +2,7 @@
 // Moteur maison (projection orthographique + tri des faces), sans dépendance, qui fonctionne hors ligne.
 import { analyser } from './geometry.js';
 import { listeOuvertures, contourExterieur } from './plan.js';
+import { salles, poses, vue, appliquer } from './assemblage.js';
 
 const DEF = { porte: { h: 215, allege: 0 }, ouverture: { h: 215, allege: 0 }, fenetre: { h: 110, allege: 90 } };
 const HBASE = 250;
@@ -112,6 +113,33 @@ export function construire(etat) {
   hmax = hmax || HBASE;
   const rayon = Math.max(...E.map((p) => Math.hypot(p.x - cx, p.y - cy)), hmax / 2);
   return { faces, sortant, centre: { x: cx, y: -cy, z: hmax / 2 }, rayon: Math.hypot(rayon, hmax / 2), hmax };
+}
+
+/** Toutes les pièces assemblées (celles qui sont fermées et placées). null s'il n'y en a aucune. */
+export function construireTout(etat) {
+  const sl = salles(etat), ps = poses(sl);
+  const faces = [], sortant = [];
+  let hmax = 0;
+  sl.forEach((s, j) => {
+    if (!ps[j]) return;
+    const m = construire(vue(etat, s));
+    if (!m) return;
+    const dec = sortant.length;
+    const pose = ps[j];
+    const T = (p) => { const g = appliquer(pose, { x: p.x, y: -p.y }); return { x: g.x, y: -g.y, z: p.z }; };
+    for (const f of m.faces) faces.push({ ...f, mur: f.mur < 0 ? -1 : f.mur + dec, pts: f.pts.map(T) });
+    for (const o of m.sortant) {
+      const ox = o.x, oy = -o.y;
+      sortant.push({ x: pose.c * ox - pose.s * oy, y: -(pose.s * ox + pose.c * oy) });
+    }
+    hmax = Math.max(hmax, m.hmax);
+  });
+  if (!faces.length) return null;
+  const pts = faces.flatMap((f) => f.pts);
+  const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+  const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+  const rayon = Math.max(...pts.map((p) => Math.hypot(p.x - cx, p.y - cy)), hmax / 2);
+  return { faces, sortant, centre: { x: cx, y: cy, z: hmax / 2 }, rayon: Math.hypot(rayon, hmax / 2), hmax };
 }
 
 const COULEURS = { inner: [58, 82, 105], outer: [86, 118, 148], cap: [150, 180, 205], reveal: [105, 134, 160], floor: [34, 50, 64] };

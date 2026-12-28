@@ -2,7 +2,8 @@ import {
   analyser, fermetureAuto, repartir, ajuster, orientationFacade, nomCardinal, capDepuisOrientation, norm360,
 } from './geometry.js';
 import { planSVG, seuilSVG, legende, fmt } from './plan.js';
-import { construire, dessiner } from './vue3d.js';
+import { construireTout, dessiner } from './vue3d.js';
+import { salles, poses, chevauchements, corriger, ouvertureLibres, entreeDepuis, texteDecalage, planEnsembleSVG } from './assemblage.js';
 import { porteFace, murEpaisseur, porteOuverture, boussole, ouvFace, murFace, ouvertureHaut, murVide, murOuvertures, pictogramme } from './dessins.js';
 
 const CLE = 'speedyplan.v2';
@@ -24,6 +25,8 @@ const neuf = () => ({
   nbOuv: {}, // nombre d'ouvertures déclarées par mur
   epaisseurs: {}, // épaisseur de chaque mur (cm), par numéro de mur
   hauteurs: {}, // hauteur de chaque mur : {constante, valeur, points:[{x,h}]}
+  pieces: [], // pièces déjà mesurées (même contenu que la pièce en cours) ; la pièce en cours est toujours la dernière
+  lien: null, // pièce en cours : { de: pièce d'origine, ouv: indice de l'ouverture partagée, decalage:{along,normal} } ; null pour la première
 });
 
 function charger() {
@@ -35,6 +38,8 @@ function charger() {
       e.nbOuv = s.nbOuv && typeof s.nbOuv === 'object' ? s.nbOuv : {};
       e.epaisseurs = s.epaisseurs && typeof s.epaisseurs === 'object' ? s.epaisseurs : {};
       e.hauteurs = s.hauteurs && typeof s.hauteurs === 'object' ? s.hauteurs : {};
+      e.pieces = Array.isArray(s.pieces) ? s.pieces : [];
+      e.lien = s.lien && typeof s.lien === 'object' ? s.lien : null;
       return e;
     }
   } catch { /* données illisibles : on repart de zéro */ }
@@ -156,9 +161,15 @@ const ETAPES_BASE = [
   { t: 'Murs', f: etapeMurs },
 ];
 
+/** Pièce suivante : la porte d'entrée est l'ouverture partagée, déjà connue ; il reste sa position. */
+const ETAPES_SUITE = () => [
+  { t: 'Position de la porte', f: () => etapePorteMesure('distance', 'Du coin gauche au bord gauche de la porte (cm)', 'entree.porte.distanceCoinGauche', 'Vous venez de passer l\'ouverture et vous êtes dans la nouvelle pièce, face au mur par lequel vous êtes entré : ce sera le mur 1. Le coin gauche est celui que vous avez à votre main gauche, c\'est aussi le coin où vous finirez la mesure.') },
+  ETAPES_BASE[9],
+];
+
 /** Liste des écrans : le parcours de base, puis les ouvertures de chaque mur une fois le contour fermé. */
 function parcours() {
-  const P = ETAPES_BASE.slice();
+  const P = etat.lien ? ETAPES_SUITE().slice() : ETAPES_BASE.slice();
   const n = etat.piece.murs.length;
   if (!etat.piece.ferme || n < 3) return P;
   for (let i = 0; i < n; i++) {
@@ -171,6 +182,7 @@ function parcours() {
   for (let i = 0; i < n; i++) P.push({ t: `Mur ${i + 1} · épaisseur`, f: () => etapeEpaisseurMurPlan(i) });
   for (let i = 0; i < n; i++) P.push({ t: `Mur ${i + 1} · hauteur`, f: () => etapeHauteur(i) });
   P.push({ t: 'Plan terminé', f: etapePlanFinal });
+  P.push({ t: 'Pièces', f: etapePieces });
   P.push({ t: 'Vue 3D', f: etapeVue3D });
   return P;
 }
@@ -179,7 +191,7 @@ function barre() {
   const P = parcours();
   const i = Math.min(etat.etape, P.length - 1);
   $('#progres').innerHTML = `<i style="width:${Math.round(((i + 1) / P.length) * 100)}%"></i>`;
-  $('#titreEtape').innerHTML = `<b>${P[i].t}</b> <span>${i + 1} / ${P.length}</span>`;
+  $('#titreEtape').innerHTML = `<b>${etat.pieces.length ? `Pièce ${etat.pieces.length + 1} · ` : ''}${P[i].t}</b> <span>${i + 1} / ${P.length}</span>`;
   $('#prec').disabled = i === 0;
   $('#suiv').disabled = i === P.length - 1;
   document.documentElement.style.setProperty('--hh', `${$('header').offsetHeight}px`);
@@ -372,6 +384,12 @@ function etapePorteMesure(mesure, label, chemin, aide) {
     dessin: () => porteFace(mesure, porte(), ctxMur(0, 'entree')),
     corps: champ(label, chemin, 'num'),
   });
+  if (etat.lien && mesure === 'distance') {
+    app.insertAdjacentHTML('beforeend', '<div class="lignes" style="margin-top:16px"><button id="bAnnulPiece" type="button" class="danger">Annuler cette pièce</button></div>');
+    $('#bAnnulPiece').addEventListener('click', () => {
+      if (confirm('Annuler cette pièce et revenir à la précédente ?')) annulerPiece();
+    });
+  }
 }
 
 function etapeVitrage() {
@@ -863,7 +881,7 @@ function etapeHauteur(i) {
 let cam3d = { az: 0.5, el: 0.65, zoom: 1 };
 let devant3d = false;
 function etapeVue3D() {
-  const m = construire(etat);
+  const m = construireTout(etat);
   if (!m) { app.innerHTML = '<p class="aide">La vue 3D demande une pièce fermée avec ses murs.</p>'; return; }
   app.innerHTML = `
     <canvas id="cv3d" class="cv3d"></canvas>
@@ -924,6 +942,84 @@ function etapeVue3D() {
     c2.drawImage(cv, 0, 0);
     rouge.toBlob((b) => enregistrer(b, 'vue3d.png'), 'image/png');
   });
+}
+
+// ---------- Plusieurs pièces ----------
+let ajoutPiece = false; // l'écran « Pièces » est en train de faire choisir l'ouverture
+let ouvChoisie = null; // "pièce:ouverture"
+
+function annulerPiece() {
+  if (!etat.pieces.length) return;
+  const prec = etat.pieces.pop();
+  Object.assign(etat, { piece: prec.piece, entree: prec.entree, ouvertures: prec.ouvertures, nbOuv: prec.nbOuv, epaisseurs: prec.epaisseurs, hauteurs: prec.hauteurs, lien: prec.lien || null });
+  ajoutPiece = false; ouvChoisie = null;
+  etat.etape = parcours().length - 2;
+  sauver();
+  rendre();
+}
+
+function demarrerPiece(salle, ref) {
+  const X = salles(etat)[salle];
+  const o = X.ouvertures[ref];
+  const e = X.epaisseurs[o.mur] ?? o.epaisseur ?? null;
+  etat.pieces.push({ piece: etat.piece, entree: etat.entree, ouvertures: etat.ouvertures, nbOuv: etat.nbOuv, epaisseurs: etat.epaisseurs, hauteurs: etat.hauteurs, lien: etat.lien });
+  etat.piece = { murs: [], ferme: false, angleA: 90 };
+  etat.entree = entreeDepuis(o, e);
+  etat.ouvertures = []; etat.nbOuv = {}; etat.epaisseurs = {}; etat.hauteurs = {};
+  etat.lien = { de: salle, ouv: ref, decalage: { along: 0, normal: 0 } };
+  ajoutPiece = false; ouvChoisie = null;
+  etat.etape = 0;
+  sauver();
+  rendre();
+}
+
+function etapePieces() {
+  app.innerHTML = '<div class="plan" id="plan"></div><div id="zone"></div>';
+  const maj = () => {
+    const sl = salles(etat);
+    $('#plan').innerHTML = planEnsembleSVG(etat, { selection: ajoutPiece, choisi: ouvChoisie });
+    const zone = $('#zone');
+    if (ajoutPiece) {
+      const libres = ouvertureLibres(sl).filter((x) => x.libre);
+      zone.innerHTML = libres.length
+        ? `<p class="aide">Par quelle ouverture venez-vous de passer ? Touchez-la sur le plan (cercle rouge). Les ouvertures déjà reliées à une pièce ne sont plus proposées.</p>
+           ${ouvChoisie ? '<div class="lignes" style="margin-bottom:12px"><button id="bGo" type="button">Mesurer la pièce suivante</button></div>' : ''}
+           <div class="lignes"><button id="bNon" type="button" class="sec">Annuler</button></div>`
+        : `<p class="aide">Il n'y a aucune ouverture libre à relier (portes ou ouvertures sans porte, pas déjà reliées). Ajoutez-en une à la pièce concernée avec « Précédent ».</p>
+           <div class="lignes"><button id="bNon" type="button" class="sec">Retour</button></div>`;
+      $('#bGo') && $('#bGo').addEventListener('click', () => { const [a, b] = ouvChoisie.split(':').map(Number); demarrerPiece(a, b); });
+      $('#bNon').addEventListener('click', () => { ajoutPiece = false; ouvChoisie = null; maj(); });
+      return;
+    }
+    const ps = poses(sl);
+    const mal = chevauchements(sl, ps);
+    const alertes = mal.map(([a, b]) => {
+      const c = corriger(sl, b);
+      const base = sl[b].lien && sl[b].lien.decalage;
+      return `<div class="carte" style="border-color:#ff6b6b"><p class="resume"><b>La pièce ${b + 1} chevauche la pièce ${a + 1}.</b><br>${
+        c ? `Correction proposée : décaler la pièce ${b + 1} de ${texteDecalage(c, base)}.` : 'Aucun décalage simple ne règle le problème : vérifiez les longueurs, les angles ou la position de la porte entre ces pièces.'}</p>${
+        c ? `<div class="lignes"><button type="button" data-fix="${b}:${c.along}:${c.normal}">Appliquer la correction</button></div>` : ''}</div>`;
+    }).join('');
+    const nonPlacees = sl.filter((s, j) => !ps[j] && j < sl.length - 1).length;
+    zone.innerHTML = `${alertes}
+      <p class="resume centre">${sl.length} pièce${sl.length > 1 ? 's' : ''} mesurée${sl.length > 1 ? 's' : ''}${nonPlacees ? ' (certaines ne sont pas placées)' : ''}</p>
+      <p class="aide centre">Voulez-vous ajouter une pièce ?</p>
+      <div class="lignes"><button id="bAjout" type="button">Ajouter une pièce</button></div>`;
+    zone.querySelectorAll('[data-fix]').forEach((b) => b.addEventListener('click', () => {
+      const [k, along, normal] = b.dataset.fix.split(':');
+      salles(etat)[Number(k)].lien.decalage = { along: Number(along), normal: Number(normal) };
+      sauver(); maj();
+    }));
+    $('#bAjout').addEventListener('click', () => { ajoutPiece = true; ouvChoisie = null; maj(); });
+  };
+  $('#plan').addEventListener('click', (e) => {
+    const t = e.target.closest('[data-ref]');
+    if (!t || !ajoutPiece) return;
+    ouvChoisie = t.dataset.ref;
+    maj();
+  });
+  ajoutPiece = false; ouvChoisie = null;
+  maj();
 }
 
 // ---------- Plan final ----------

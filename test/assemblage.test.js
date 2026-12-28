@@ -1,0 +1,67 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { salles, poses, polygones, chevauchements, corriger, ouvertureLibres, entreeDepuis } from '../assemblage.js';
+import { construireTout } from '../vue3d.js';
+import { planEnsembleSVG } from '../assemblage.js';
+
+const rect = (a, b) => ({ murs: [{ longueur: a, angle: 90 }, { longueur: b, angle: 90 }, { longueur: a, angle: 90 }, { longueur: b, angle: 90 }], ferme: true, angleA: 90 });
+const porteX = { type: 'porte', mode: 'battante', mur: 1, largeur: 90, hauteur: 210, distanceCoinGauche: 100, charniere: 'gauche', ouverture: 'interieur' };
+const salleX = () => ({
+  piece: rect(400, 300), entree: { epaisseurMur: 20, porte: { largeur: 90, hauteur: 210, distanceCoinGauche: 50, ouverture: 'interieur', charniere: 'gauche' } },
+  ouvertures: [{ ...porteX }], nbOuv: { 1: 1 }, epaisseurs: { 0: 20, 1: 20, 2: 20, 3: 20 }, hauteurs: {}, lien: null,
+});
+const etatDeux = (dec = { along: 0, normal: 0 }) => {
+  const X = salleX();
+  const entree = entreeDepuis(X.ouvertures[0], 20);
+  entree.porte.distanceCoinGauche = 100;
+  return {
+    adresse: {}, azimut: 0, pieces: [X],
+    piece: rect(300, 200), entree, ouvertures: [], nbOuv: {}, epaisseurs: { 0: 20, 1: 20, 2: 20, 3: 20 }, hauteurs: {},
+    lien: { de: 0, ouv: 0, decalage: dec },
+  };
+};
+
+test('la pièce 2 se place de l\'autre côté du mur, face à l\'ouverture', () => {
+  const sl = salles(etatDeux());
+  const ps = poses(sl);
+  const poly = polygones(sl, ps);
+  const xs = poly[1].map((p) => p.x);
+  assert.ok(Math.min(...xs) >= 419.9, 'à l\'est du mur de 20 cm');
+  assert.ok(Math.abs(Math.max(...xs) - 620) < 0.01);
+  assert.equal(chevauchements(sl, ps).length, 0);
+  // l'ouverture de la pièce 1 (y de 100 à 190) correspond à la porte de la pièce 2
+  const ys = poly[1].map((p) => p.y);
+  assert.ok(Math.abs(Math.max(...ys) - 290) < 0.01 && Math.abs(Math.min(...ys) + 10) < 0.01);
+});
+
+test('un chevauchement est détecté et une correction proposée', () => {
+  const e = etatDeux({ along: 0, normal: -30 });
+  const sl = salles(e);
+  assert.deepEqual(chevauchements(sl), [[0, 1]]);
+  const c = corriger(sl, 1);
+  assert.ok(c && Math.abs(c.normal) < 2, JSON.stringify(c));
+  sl[1].lien.decalage = c;
+  assert.equal(chevauchements(sl).length, 0);
+});
+
+test('l\'ouverture reliée n\'est plus proposée', () => {
+  const sl = salles(etatDeux());
+  const l = ouvertureLibres(sl);
+  assert.equal(l.length, 1);
+  assert.equal(l[0].libre, false);
+});
+
+test('porte vue de l\'autre côté : charnière et sens inversés', () => {
+  const e = entreeDepuis(porteX, 20);
+  assert.equal(e.porte.charniere, 'droite');
+  assert.equal(e.porte.ouverture, 'exterieur');
+});
+
+test('plan d\'ensemble et 3D sans NaN', () => {
+  const e = etatDeux();
+  const svg = planEnsembleSVG(e, { selection: true });
+  assert.ok(!svg.includes('NaN') && svg.includes('Pièce 2'));
+  const m = construireTout(e);
+  assert.ok(m.faces.every((f) => f.pts.every((p) => Number.isFinite(p.x + p.y + p.z))));
+  assert.equal(m.sortant.length, 8);
+});

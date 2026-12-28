@@ -1,6 +1,6 @@
 // Service worker : l'application fonctionne hors ligne (chantier sans réseau).
-const VERSION = 'speedyplan-v5';
-const FICHIERS = ['./', 'index.html', 'style.css', 'app.js', 'geometry.js', 'plan.js', 'dessins.js', 'vue3d.js', 'manifest.webmanifest', 'icon.svg'];
+const VERSION = 'speedyplan-v6';
+const FICHIERS = ['./', 'index.html', 'style.css', 'app.js', 'geometry.js', 'plan.js', 'dessins.js', 'vue3d.js', 'assemblage.js', 'manifest.webmanifest', 'icon.svg'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(VERSION).then((c) => c.addAll(FICHIERS)).then(() => self.skipWaiting()));

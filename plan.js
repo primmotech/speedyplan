@@ -125,7 +125,7 @@ export function planSVG(etat, opt = {}) {
   const marge = police * 3.4;
   minX -= marge; maxX += marge; minY -= marge; maxY += marge;
   const R = taille * 0.07;
-  const avecNord = etat.azimut != null;
+  const avecNord = etat.azimut != null && !etat.lien;
   if (avecNord) maxX += R * 1.2;
   const lignesLeg = opt.legende || [];
   const hLeg = lignesLeg.length ? police * 1.5 * lignesLeg.length + police : 0;
