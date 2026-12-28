@@ -207,7 +207,10 @@ function parcours() {
       liste.forEach((o, j) => P.push(...etapesOuverture(o, i, j, liste.length)));
     }
   }
-  for (let i = 0; i < n; i++) P.push({ t: `Mur ${i + 1} · épaisseur`, f: () => etapeEpaisseurMurPlan(i) });
+  P.push({ t: 'Épaisseur des murs', f: etapeEpaisseursMurs });
+  if (etat.epaisseurs.regle && etat.epaisseurs.regle.identique === false) {
+    for (let i = 0; i < n; i++) P.push({ t: `Mur ${i + 1} · épaisseur`, f: () => etapeEpaisseurMurPlan(i) });
+  }
   P.push({ t: 'Plafond', f: etapePlafond });
   if (etat.hauteurs.plafond && etat.hauteurs.plafond.horizontal === false) {
     for (let i = 0; i < n; i++) P.push({ t: `Mur ${i + 1} · hauteur`, f: () => etapeHauteur(i) });
@@ -227,7 +230,24 @@ function barre() {
   $('#suiv').disabled = i === P.length - 1;
   document.documentElement.style.setProperty('--hh', `${$('header').offsetHeight}px`);
 }
+/** Sommaire : toucher le titre de l'étape pour sauter à un autre écran. */
+function basculerSommaire() {
+  const ex = $('#sommaire');
+  if (ex) { ex.remove(); return; }
+  const P = parcours();
+  const div = document.createElement('div');
+  div.id = 'sommaire';
+  div.innerHTML = P.map((e, i) => `<button type="button" data-i="${i}" class="${i === etat.etape ? 'on' : ''}">${i + 1}. ${esc(e.t)}</button>`).join('');
+  $('header').append(div);
+  div.addEventListener('click', (ev) => { const b = ev.target.closest('[data-i]'); if (b) { div.remove(); aller(Number(b.dataset.i)); } });
+  const cur = div.querySelector('.on');
+  if (cur) cur.scrollIntoView({ block: 'center' });
+}
+$('#titreEtape').addEventListener('click', basculerSommaire);
+
 function aller(i) {
+  const som = $('#sommaire');
+  if (som) som.remove();
   arreterBoussole();
   const P = parcours();
   etat.etape = Math.max(0, Math.min(P.length - 1, i));
@@ -858,6 +878,38 @@ function epaisseurDominante(sa) {
   return t ? Number(t[0]) : null;
 }
 
+/** Une seule question : mêmes épaisseurs partout ? Sinon, mur par mur. */
+function etapeEpaisseursMurs() {
+  const n = etat.piece.murs.length;
+  if (!etat.epaisseurs.regle) {
+    const prec = [...etat.pieces].reverse().map((p) => p.epaisseurs && p.epaisseurs.regle).find((x) => x && x.valeur > 0);
+    const parent = etat.lien ? salles(etat)[etat.lien.de] : null;
+    const base = etat.lien ? (prec ? prec.valeur : epaisseurDominante(parent)) ?? etat.entree.epaisseurMur : etat.entree.epaisseurMur;
+    etat.epaisseurs.regle = { identique: prec && prec.identique === true ? true : null, valeur: base ?? null };
+    sauver();
+  }
+  const rg = etat.epaisseurs.regle;
+  const appliquer = () => {
+    if (rg.identique !== true || !(rg.valeur > 0)) return;
+    for (let i = 0; i < n; i++) etat.epaisseurs[i] = rg.valeur;
+    sauver();
+  };
+  ecranMesure({
+    sansCadre: true,
+    aide: 'Tous les murs de la pièce ont-ils la même épaisseur ?',
+    dessin: () => planSVG(etat, {}),
+    corps: `<div class="choix" style="margin-bottom:12px">${bouton('epaisseurs.regle.identique', 'true', 'Oui, la même partout')}${bouton('epaisseurs.regle.identique', 'false', 'Non')}</div>
+      <div id="gEp" class="carte">${champ('Épaisseur des murs (cm)', 'epaisseurs.regle.valeur', 'num plein')}</div>
+      <p id="noteEp" class="aide"></p>`,
+    apres: () => {
+      $('#gEp').hidden = rg.identique !== true;
+      $('#noteEp').textContent = rg.identique === false ? 'Vous mesurerez ensuite l\'épaisseur de chaque mur, sur les écrans suivants.' : '';
+      appliquer();
+      barre();
+    },
+  });
+}
+
 function etapeEpaisseurMurPlan(i) {
   if (etat.epaisseurs[i] == null) {
     const ouv = etat.ouvertures.find((o) => o.mur === i && o.epaisseur > 0);
@@ -1077,8 +1129,41 @@ function etapeVue3D() {
 let alignFait = false, alignInfo = '', alignAlertes = [];
 let ajoutPiece = false; // l'écran « Pièces » est en train de faire choisir l'ouverture
 let ouvChoisie = null; // "pièce:ouverture"
+let pieceChoisie = null; // pièce touchée sur le plan, à modifier
+let murChoisi = null; // mur de cette pièce à modifier
 
 const nomP = (j) => nomSalle(salles(etat)[j], j);
+
+/** Rend la pièce k modifiable : elle devient la pièce en cours (les autres sont rangées, les liens suivent). */
+/** Écran (indice dans le parcours) où modifier l'élément choisi : le mur, une ouverture, la porte d'entrée… */
+function indexEtape(cible) {
+  const P = parcours();
+  const trouve = (t) => Math.max(0, P.findIndex((e) => e.t === t));
+  if (!cible) return 0;
+  if (cible.type === 'mur') return trouve('Murs');
+  if (cible.type === 'entree') return trouve('Position de la porte');
+  const o = cible.o;
+  const liste = etat.ouvertures.filter((x) => x.mur === o.mur);
+  return trouve(`Mur ${o.mur + 1} · ${o.type ? LIBELLE[o.type] : 'Ouverture'} ${liste.indexOf(o) + 1}/${liste.length} · type`);
+}
+
+function modifierPiece(k, cible = null) {
+  const sl = salles(etat), n = sl.length;
+  if (k !== n - 1) {
+    sl.forEach((p, j) => { if (!p.nom || !p.nom.trim()) { p.nom = `Pièce ${j + 1}`; if (j === n - 1) etat.nom = p.nom; } });
+    const ordre = [...sl.keys()].filter((j) => j !== k).concat(k);
+    const nouveau = new Map(ordre.map((ancien, i) => [ancien, i]));
+    const rangees = ordre.map((j) => sl[j]);
+    for (const p of rangees) if (p.lien) p.lien.de = nouveau.get(p.lien.de);
+    const cible = rangees[rangees.length - 1];
+    etat.pieces = rangees.slice(0, -1).map((p) => ({ piece: p.piece, entree: p.entree, ouvertures: p.ouvertures, nbOuv: p.nbOuv, epaisseurs: p.epaisseurs, hauteurs: p.hauteurs, lien: p.lien, nom: p.nom }));
+    Object.assign(etat, { piece: cible.piece, entree: cible.entree, ouvertures: cible.ouvertures, nbOuv: cible.nbOuv, epaisseurs: cible.epaisseurs, hauteurs: cible.hauteurs, lien: cible.lien || null, nom: cible.nom || '' });
+  }
+  ajoutPiece = false; ouvChoisie = null; pieceChoisie = null; murChoisi = null;
+  etat.etape = indexEtape(cible);
+  sauver();
+  rendre();
+}
 
 function annulerPiece() {
   if (!etat.pieces.length) return;
@@ -1105,11 +1190,33 @@ function demarrerPiece(salle, ref) {
   rendre();
 }
 
+/** Carte de modification : pièce touchée → mur → élément du mur (le mur lui-même ou une ouverture). */
+function carteSelection(sl) {
+  if (pieceChoisie == null) return '<p class="aide centre">Touchez une pièce sur le plan pour la modifier.</p>';
+  const S = sl[pieceChoisie];
+  const nom = esc(nomP(pieceChoisie));
+  if (murChoisi == null) {
+    return `<div class="carte"><p class="resume centre"><b>« ${nom} »</b> : quel mur voulez-vous modifier ?</p>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:center">${S.piece.murs.map((m, i) => `<button type="button" class="sec" data-mur="${i}" style="width:auto;padding:10px 14px">Mur ${i + 1} · ${fmt(m.longueur)} cm</button>`).join('')}</div>
+      <div class="lignes" style="margin-top:12px"><button id="bModif" type="button" class="sec">Reprendre la pièce depuis le début</button></div></div>`;
+  }
+  const el = [`<button type="button" style="flex:none" data-elem="mur">Le mur ${murChoisi + 1} lui-même (longueur, angle)</button>`];
+  if (murChoisi === 0) {
+    const lib = S.lien ? `L'ouverture partagée avec « ${esc(nomP(S.lien.de))} »` : 'La porte d\'entrée';
+    el.push(`<button type="button" style="flex:none" data-elem="entree">${lib}</button>`);
+  }
+  const surMur = S.ouvertures.map((o, idx) => ({ o, idx })).filter((x) => x.o.mur === murChoisi);
+  surMur.forEach(({ o, idx }, j) => el.push(`<button type="button" style="flex:none" data-elem="ouv:${idx}">${o.type ? LIBELLE[o.type] : 'Ouverture'} ${j + 1}</button>`));
+  return `<div class="carte"><p class="resume centre"><b>« ${nom} » · mur ${murChoisi + 1}</b> : quel élément modifier ?</p>
+    <div class="lignes" style="flex-direction:column;gap:8px">${el.join('')}</div>
+    <div class="lignes" style="margin-top:12px"><button id="bAutreMur" type="button" class="sec">‹ Un autre mur</button></div></div>`;
+}
+
 function etapePieces() {
   app.innerHTML = '<div class="plan" id="plan"></div><div id="zone"></div>';
   const maj = () => {
     const sl = salles(etat);
-    $('#plan').innerHTML = planEnsembleSVG(etat, { selection: ajoutPiece, choisi: ouvChoisie });
+    $('#plan').innerHTML = planEnsembleSVG(etat, { selection: ajoutPiece, choisi: ouvChoisie, pieceChoisie, murChoisi: pieceChoisie != null && murChoisi != null ? { piece: pieceChoisie, mur: murChoisi } : null });
     const zone = $('#zone');
     if (ajoutPiece) {
       const libres = ouvertureLibres(sl).filter((x) => x.libre);
@@ -1140,17 +1247,30 @@ function etapePieces() {
     const ps = poses(sl);
     const mal = chevauchements(sl, ps);
     const alertes = mal.map(([a, b]) => {
-      const c = corriger(sl, b);
-      const base = sl[b].lien && sl[b].lien.decalage;
+      const cibleFix = sl[b].lien ? b : a;
+      const c = corriger(sl, cibleFix);
+      const base = sl[cibleFix].lien && sl[cibleFix].lien.decalage;
       return `<div class="carte" style="border-color:#ff6b6b"><p class="resume"><b>« ${esc(nomP(b))} » chevauche « ${esc(nomP(a))} ».</b><br>${
-        c ? `Correction proposée : décaler « ${esc(nomP(b))} » de ${texteDecalage(c, base)}.` : 'Aucun décalage simple ne règle le problème : vérifiez les longueurs, les angles ou la position de la porte entre ces pièces.'}</p>${
-        c ? `<div class="lignes"><button type="button" data-fix="${b}:${c.along}:${c.normal}">Appliquer la correction</button></div>` : ''}</div>`;
+        c ? `Correction proposée : décaler « ${esc(nomP(cibleFix))} » de ${texteDecalage(c, base)}.` : 'Aucun décalage simple ne règle le problème : vérifiez les longueurs, les angles ou la position de la porte entre ces pièces.'}</p>${
+        c ? `<div class="lignes"><button type="button" data-fix="${cibleFix}:${c.along}:${c.normal}">Appliquer la correction</button></div>` : ''}</div>`;
     }).join('');
     const nonPlacees = sl.filter((s, j) => !ps[j] && j < sl.length - 1).length;
     zone.innerHTML = `${infoAlign}${alertesAlign}${alertes}
       <p class="resume centre">${sl.length} pièce${sl.length > 1 ? 's' : ''} mesurée${sl.length > 1 ? 's' : ''}${nonPlacees ? ' (certaines ne sont pas placées)' : ''}</p>
+      ${carteSelection(sl)}
       <p class="aide centre">Voulez-vous ajouter une pièce ?</p>
-      <div class="lignes"><button id="bAjout" type="button">Ajouter une pièce</button></div>`;
+      <div class="lignes"><button id="bAjout" type="button"${pieceChoisie != null ? ' class="sec"' : ''}>Ajouter une pièce</button></div>`;
+    const bm = $('#bModif');
+    if (bm) bm.addEventListener('click', () => modifierPiece(pieceChoisie));
+    zone.querySelectorAll('[data-mur]').forEach((b) => b.addEventListener('click', () => { murChoisi = Number(b.dataset.mur); maj(); }));
+    const bRet = $('#bAutreMur');
+    if (bRet) bRet.addEventListener('click', () => { murChoisi = null; maj(); });
+    zone.querySelectorAll('[data-elem]').forEach((b) => b.addEventListener('click', () => {
+      const S = salles(etat)[pieceChoisie];
+      const v = b.dataset.elem;
+      const cible = v === 'mur' ? { type: 'mur', i: murChoisi } : v === 'entree' ? { type: 'entree' } : { type: 'ouv', o: S.ouvertures[Number(v.slice(4))] };
+      modifierPiece(pieceChoisie, cible);
+    }));
     zone.querySelectorAll('[data-fix]').forEach((b) => b.addEventListener('click', () => {
       const [k, along, normal] = b.dataset.fix.split(':');
       salles(etat)[Number(k)].lien.decalage = { along: Number(along), normal: Number(normal) };
@@ -1159,12 +1279,17 @@ function etapePieces() {
     $('#bAjout').addEventListener('click', () => { ajoutPiece = true; ouvChoisie = null; maj(); });
   };
   $('#plan').addEventListener('click', (e) => {
+    if (!ajoutPiece) {
+      const q = e.target.closest('[data-piece]');
+      if (q) { pieceChoisie = Number(q.dataset.piece); murChoisi = null; maj(); }
+      return;
+    }
     const t = e.target.closest('[data-ref]');
-    if (!t || !ajoutPiece) return;
+    if (!t) return;
     ouvChoisie = t.dataset.ref;
     maj();
   });
-  ajoutPiece = false; ouvChoisie = null;
+  ajoutPiece = false; ouvChoisie = null; pieceChoisie = null; murChoisi = null;
   alignFait = false; alignInfo = ''; alignAlertes = [];
   maj();
 }

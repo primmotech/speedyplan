@@ -91,3 +91,10 @@ input:focus, select:focus { outline: 2px solid var(--accent); border-color: var(
 .duo #mini svg { max-height: 25dvh; }
 .duo #dessin svg { max-height: 20dvh; }
 .cv3d { display: block; width: 100%; height: min(58dvh, 460px); background: var(--carte); border: 1px solid var(--bord); border-radius: 12px; touch-action: none; margin-bottom: 8px; }
+
+#titreEtape { cursor: pointer; }
+#titreEtape b::after { content: " ▾"; color: var(--doux); font-weight: 400; }
+#sommaire { position: absolute; left: 0; right: 0; top: 100%; max-height: 60dvh; overflow-y: auto; background: var(--carte); border: 1px solid var(--carte2); border-radius: 0 0 12px 12px; padding: 8px; z-index: 20; display: flex; flex-direction: column; gap: 4px; }
+#sommaire button { text-align: left; background: transparent; border: 0; color: var(--texte); padding: 10px 12px; border-radius: 8px; font-size: 14px; width: auto; }
+#sommaire button.on { background: var(--carte2); color: var(--accent); }
+header { position: sticky; }

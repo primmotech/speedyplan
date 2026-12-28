@@ -54,14 +54,18 @@ export const appliquer = (pose, p) => ({ x: pose.c * p.x - pose.s * p.y + pose.t
 
 /** Position de chaque pièce dans le repère de la pièce 1 (null si le lien est impossible à calculer). */
 export function poses(sl) {
-  const res = [{ c: 1, s: 0, tx: 0, ty: 0 }];
-  for (let j = 1; j < sl.length; j++) {
+  const res = new Array(sl.length).fill(undefined);
+  const calc = (j, pile = []) => {
+    if (res[j] !== undefined) return res[j];
+    res[j] = null; // protège des boucles
     const Y = sl[j], lien = Y.lien;
-    res.push(null);
-    if (!lien || !sl[lien.de] || !res[lien.de] || !Y.piece.ferme || Y.piece.murs.length < 3) continue;
+    if (!lien) return (res[j] = { c: 1, s: 0, tx: 0, ty: 0 }); // la première pièce donne le repère
+    if (!sl[lien.de] || !Y.piece.ferme || Y.piece.murs.length < 3) return null;
+    const parent = calc(lien.de);
+    if (!parent) return null;
     const X = sl[lien.de];
     const ov = ouvertureDe(X, lien.ouv);
-    if (!ov || X.piece.murs.length < 3) continue;
+    if (!ov || X.piece.murs.length < 3) return null;
     const { p, u, n } = repere(X, ov.mur);
     const o = ov.o;
     const dec = lien.decalage || { along: 0, normal: 0 };
@@ -72,16 +76,17 @@ export function poses(sl) {
     const pY = Y.entree.porte;
     const cy = { x: (pY.distanceCoinGauche || 0) + (pY.largeur || o.largeur) / 2, y: 0 };
     const t = { x: T.x - (c * cy.x - s * cy.y), y: T.y - (s * cy.x + c * cy.y) };
-    res[j] = COMPOSE(res[lien.de], { c, s, tx: t.x, ty: t.y });
-  }
-  return res;
+    return (res[j] = COMPOSE(parent, { c, s, tx: t.x, ty: t.y }));
+  };
+  sl.forEach((_, j) => calc(j));
+  return res.map((r) => r || null);
 }
 
 /** Rotation (degrés) de la pièce j par rapport à la première : son plan est dessiné dans l'orientation de départ. */
 export function rotationDeg(sl, j) {
   let ang = 0;
   const chaine = [];
-  for (let k = j; k > 0 && sl[k] && sl[k].lien; k = sl[k].lien.de) chaine.unshift(k);
+  for (let k = j, garde = 0; sl[k] && sl[k].lien && garde < 50; k = sl[k].lien.de, garde++) chaine.unshift(k);
   let courant = 0;
   for (const k of chaine) {
     const lien = sl[k].lien, X = sl[lien.de];
@@ -328,11 +333,19 @@ export function planEnsembleSVG(etat, opt = {}) {
   sl.forEach((s, j) => {
     if (!poly[j]) return;
     const mal = bad.has(j);
-    svg += `<polygon points="${exts[j].map(P).join(' ')}" fill="rgba(76,194,255,.30)" stroke="none"/>`;
-    svg += `<polygon points="${poly[j].map(P).join(' ')}" fill="${mal ? 'rgba(255,107,107,.30)' : '#18222c'}" stroke="${mal ? '#ff6b6b' : '#4cc2ff'}" stroke-width="${r2(trait * 1.4)}"/>`;
+    const choisie = opt.pieceChoisie === j;
+    svg += `<polygon data-piece="${j}" points="${exts[j].map(P).join(' ')}" fill="rgba(76,194,255,.30)" stroke="${choisie ? '#f0b429' : 'none'}" stroke-width="${r2(trait * 2.5)}" style="cursor:pointer"/>`;
+    svg += `<polygon data-piece="${j}" style="cursor:pointer" points="${poly[j].map(P).join(' ')}" fill="${mal ? 'rgba(255,107,107,.30)' : '#18222c'}" stroke="${mal ? '#ff6b6b' : '#4cc2ff'}" stroke-width="${r2(trait * 1.4)}"/>`;
     const cx = poly[j].reduce((a, p) => a + p.x, 0) / poly[j].length, cy = poly[j].reduce((a, p) => a + p.y, 0) / poly[j].length;
-    svg += `<text x="${r2(cx)}" y="${r2(cy)}" fill="#e6edf3" font-size="${r2(police)}" font-weight="700" text-anchor="middle" dominant-baseline="middle" ${FONT}>${esc(nomSalle(s, j))}</text>`;
+    svg += `<text x="${r2(cx)}" y="${r2(cy)}" fill="#e6edf3" font-size="${r2(police)}" font-weight="700" text-anchor="middle" dominant-baseline="middle" pointer-events="none" ${FONT}>${esc(nomSalle(s, j))}</text>`;
   });
+
+  // Mur choisi pour modification.
+  if (opt.murChoisi && poly[opt.murChoisi.piece]) {
+    const j = opt.murChoisi.piece, i = opt.murChoisi.mur, pl = poly[j];
+    const p = pl[i], q = pl[(i + 1) % pl.length];
+    if (p && q) svg += `<line x1="${r2(p.x)}" y1="${r2(p.y)}" x2="${r2(q.x)}" y2="${r2(q.y)}" stroke="#ff6b6b" stroke-width="${r2(trait * 4)}" stroke-linecap="round" pointer-events="none"/>`;
+  }
 
   // Ouvertures de chaque pièce (la porte d'entrée de Pièce n>1 est celle de la pièce d'origine : on ne la redessine pas).
   sl.forEach((s, j) => {
@@ -341,7 +354,7 @@ export function planEnsembleSVG(etat, opt = {}) {
     const liste = listeOuvertures(vue(etat, s), n);
     liste.forEach(({ o, mur }) => {
       const k = (s.ouvertures || []).indexOf(o);
-      if (k < 0 && j > 0) return;
+      if (k < 0 && s.lien) return;
       const loc = analyser(s.piece.murs, true).pts;
       const p = appliquer(ps[j], loc[mur]), q = appliquer(ps[j], loc[(mur + 1) % n]);
       const L = Math.hypot(q.x - p.x, q.y - p.y) || 1;
