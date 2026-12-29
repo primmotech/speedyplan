@@ -53,7 +53,7 @@ function dimsOuv(o) {
   return {
     w: o.largeur > 0 ? o.largeur : d.largeur,
     h: ouvVariable(o) ? Math.max(...o.points.filter((p) => p.h > 0).map((p) => p.h)) : o.hauteur > 0 ? o.hauteur : d.hauteur,
-    allege: (o.type || 'porte') !== 'porte' ? (o.allege != null && o.allege >= 0 ? o.allege : d.allege) : 0,
+    allege: (o.type || 'porte') !== 'porte' ? (o.allege != null && (o.allege >= 0 || (o.type === 'ouverture' && Number.isFinite(o.allege))) ? o.allege : d.allege) : 0,
   };
 }
 
@@ -158,7 +158,8 @@ export function murFace({ longueur, ouvs = [], courant = null, mesure = null, ha
   }
   const W = L + 2 * m + ext;
   const k = W / 300;
-  const top = -34 * k, bot = HMUR + 46 * k;
+  const creux = Math.max(0, ...ouvs.map((o) => -dimsOuv(o).allege), dc ? -dc.allege : 0); // ouverture qui descend sous le sol (exceptionnel)
+  const top = -34 * k, bot = HMUR + creux + 46 * k;
   const R = (n) => r(n);
   const Y = (h) => HMUR - h;
   let s = `<style>line,rect,path,polyline,polygon,circle,text{vector-effect:non-scaling-stroke}</style>`;

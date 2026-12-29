@@ -73,12 +73,13 @@ export function construire(etat) {
     const mine = ouvs.filter((x) => x.mur === i).map(({ o }) => {
       const d = DEF[o.type || 'porte'];
       const s0 = Math.max(0.5, o.distanceCoinGauche), s1 = Math.min(L - 0.5, o.distanceCoinGauche + o.largeur);
-      const z0 = (o.type || 'porte') !== 'porte' ? (o.allege != null && o.allege >= 0 ? o.allege : d.allege) : 0;
+      const zr = (o.type || 'porte') !== 'porte' ? (o.allege != null && (o.allege >= 0 || (o.type === 'ouverture' && Number.isFinite(o.allege))) ? o.allege : d.allege) : 0;
+      const z0 = Math.max(0, zr); // sous le sol : le mur s'arrête au sol, le haut de l'ouverture reste à zr + hauteur
       const pts = o.hauteurConstante === false && Array.isArray(o.points) ? o.points.filter((p) => p.x != null && p.h > 0).map((p) => ({ x: o.distanceCoinGauche + p.x, h: p.h })).sort((a, b) => a.x - b.x) : null;
       const variable = pts && pts.length >= 2;
       const hh = variable ? Math.max(...pts.map((p) => p.h)) : (o.hauteur > 0 ? o.hauteur : d.h);
-      const topAt = (s) => z0 + (variable ? interp(pts, s) : hh);
-      return { o, s0, s1, z0, z1: z0 + hh, pts: variable ? pts : null, topAt };
+      const topAt = (s) => zr + (variable ? interp(pts, s) : hh);
+      return { o, s0, s1, z0, z1: zr + hh, pts: variable ? pts : null, topAt };
     }).filter((x) => x.s1 - x.s0 > 1);
     const cuts = new Set([0, L]);
     for (const b of bps) if (b > 0 && b < L) cuts.add(b);

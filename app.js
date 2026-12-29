@@ -203,7 +203,7 @@ function etapeTypeEntree() {
 /** Hauteur d'allège de l'ouverture d'entrée (fenêtre ou ouverture sans porte). */
 function etapeAllegeEntree() {
   ecranMesure({
-    aide: `Mesurez la hauteur d'allège : du sol au bas ${entreeNom().de} (0 si elle descend jusqu'au sol).`,
+    aide: `Mesurez la hauteur d'allège : du sol au bas ${entreeNom().de} (0 si elle descend jusqu'au sol).${porte().type === 'ouverture' ? ' Exceptionnellement, si elle descend sous le sol, indiquez une valeur négative (ex. -20).' : ''}`,
     dessin: () => porteFace('hauteur', porte(), ctxMur(0, 'entree')),
     corps: champ('Hauteur d\'allège (cm)', 'entree.porte.allege', 'num plein'),
   });
@@ -1140,7 +1140,7 @@ function etapesOuverture(o, i, j, total) {
   E.push({ t: `${pre} · épaisseur`, f: () => etapeEpaisseurOuv(o) });
   E.push({ t: `${pre} · position`, f: () => etapeOuvMesure(o, 'distance', 'Du coin gauche au bord gauche (cm)', 'distanceCoinGauche', `Face au mur ${i + 1}, à l'intérieur : le coin gauche est celui qui touche le mur précédent (le mur ${((i + etat.piece.murs.length - 1) % etat.piece.murs.length) + 1}).`) });
   if (o.type !== 'porte') {
-    E.push({ t: `${pre} · allège`, f: () => etapeOuvMesure(o, 'allege', 'Hauteur d\'allège (cm)', 'allege', `Mesurez la hauteur d'allège : du sol au bas de ${o.type === 'fenetre' ? 'la fenêtre' : 'l\'ouverture'} (0 si elle descend jusqu'au sol).`) });
+    E.push({ t: `${pre} · allège`, f: () => etapeOuvMesure(o, 'allege', o.type === 'ouverture' ? 'Hauteur d\'allège (cm), négative si sous le sol' : 'Hauteur d\'allège (cm)', 'allege', `Mesurez la hauteur d'allège : du sol au bas de ${o.type === 'fenetre' ? 'la fenêtre' : 'l\'ouverture'} (0 si elle descend jusqu'au sol).${o.type === 'ouverture' ? ' Exceptionnellement, si elle descend sous le sol, indiquez une valeur négative (ex. -20).' : ''}`) });
   }
   E.push({ t: `${pre} · largeur`, f: () => etapeOuvMesure(o, 'largeur', 'Largeur (cm)', 'largeur', `Mesurez la largeur de ${nom}.`) });
   E.push({ t: `${pre} · hauteur`, f: () => etapeHauteurOuv(o, `ouvertures.${etat.ouvertures.indexOf(o)}`, () => ouvFace('hauteur', { ...o, num: etat.ouvertures.filter((x) => x.mur === o.mur).indexOf(o) + 1 }, ctxMur(o.mur, o)), `Mesurez la hauteur de ${nom}.`, o.mur) });
