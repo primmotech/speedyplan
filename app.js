@@ -1894,7 +1894,7 @@ function carteSelection(sl) {
   if (murChoisi == null) {
     return `<div class="carte"><p class="resume centre"><b>« ${nom} »</b> : quel mur voulez-vous modifier ?</p>
       <div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:center">${S.piece.murs.map((m, i) => `<button type="button" class="sec" data-mur="${i}" style="width:auto;padding:10px 14px">Mur ${i + 1} · ${fmt(m.longueur)} cm</button>`).join('')}</div>
-      <div class="lignes" style="margin-top:12px;flex-direction:column;gap:8px"><button id="bTrem" type="button" style="flex:none">Les trémies de la pièce${(S.tremies || []).length ? ' (' + S.tremies.length + ')' : ''}</button><button id="bModif" type="button" class="sec" style="flex:none">Reprendre la pièce depuis le début</button><button id="bSuppr" type="button" class="danger" style="flex:none">Supprimer cette pièce</button></div></div>`;
+      <div class="lignes" style="margin-top:12px;flex-direction:column;gap:8px"><button id="bTrem" type="button" style="flex:none">Les trémies de la pièce${(S.tremies || []).length ? ' (' + S.tremies.length + ')' : ''}</button>${(() => { const d = S.lien && !estRefTremie(S.lien.ouv) && S.lien.decalage; return d && (Math.abs(d.along) > 0.01 || Math.abs(d.normal) > 0.01) ? `<button id="bDecal0" type="button" class="sec" style="flex:none">Remettre à zéro le décalage de la pièce (${fmt(Math.hypot(d.along, d.normal))} cm)</button>` : ''; })()}<button id="bModif" type="button" class="sec" style="flex:none">Reprendre la pièce depuis le début</button><button id="bSuppr" type="button" class="danger" style="flex:none">Supprimer cette pièce</button></div></div>`;
   }
   const surMur = S.ouvertures.map((o, idx) => ({ o, idx })).filter((x) => x.o.mur === murChoisi);
   const nomO = (o, j) => `${o.type ? LIBELLE[o.type] : 'Ouverture'} ${j + 1}`;
@@ -2099,6 +2099,8 @@ function etapePieces() {
     if (bsn) bsn.addEventListener('click', () => { confirmSuppr = false; maj(); });
     const bt = $('#bTrem');
     if (bt) bt.addEventListener('click', () => modifierPiece(pieceChoisie, { type: 'tremies' }));
+    const bd0 = $('#bDecal0');
+    if (bd0) bd0.addEventListener('click', () => { salles(etat)[pieceChoisie].lien.decalage = { along: 0, normal: 0 }; alignFait = true; sauver(); maj(); });
     const bm = $('#bModif');
     if (bm) bm.addEventListener('click', () => modifierPiece(pieceChoisie));
     zone.querySelectorAll('[data-mur]').forEach((b) => b.addEventListener('click', () => { murChoisi = Number(b.dataset.mur); sousMenu = null; maj(); }));
