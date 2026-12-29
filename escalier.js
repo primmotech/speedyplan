@@ -6,7 +6,7 @@
 //     largeur: emmarchement (cm),
 //     cote: indice du côté de la trémie où arrive le haut de l'escalier,
 //     decalage: décalage (cm) de l'axe de l'escalier par rapport au milieu de ce côté (+ vers la fin du côté),
-//     jonctions: [{ type: 'palier' | 'balance', angle: 0 | 90 | 180, sens: 'gauche' | 'droite', profondeur }],
+//     jonctions: [{ type: 'palier' | 'balance', angle: 0 | 90 | 180, sens: null | 'gauche' | 'droite' (en montant ; non choisi = dessiné à gauche), profondeur }],
 //     volees: [{ marches, longueur }]            // toujours jonctions.length + 1 volées (une volée peut avoir 0 marche)
 //   }
 import { polygoneTremie } from './tremie.js';
@@ -22,7 +22,7 @@ export const MARCHES_DEFAUT = 8;
 
 /** Garde exactement n jonctions (et n + 1 volées). */
 export function ajusterJonctions(esc, n) {
-  while (esc.jonctions.length < n) esc.jonctions.push({ type: 'palier', angle: 90, sens: 'gauche', profondeur: null });
+  while (esc.jonctions.length < n) esc.jonctions.push({ type: 'palier', angle: 90, sens: null, profondeur: null });
   esc.jonctions.length = n;
   while (esc.volees.length < n + 1) esc.volees.push({ marches: null, longueur: null });
   esc.volees.length = n + 1;
@@ -146,6 +146,6 @@ export function texteEscalier(esc) {
   if (!nj) return 'escalier droit';
   const tour = esc.jonctions.filter((j) => j.angle > 0).length;
   const types = esc.jonctions.map((j) => (j.type === 'balance' ? 'marches balancées' : 'palier')).join(' + ');
-  const angles = esc.jonctions.map((j) => (j.angle === 0 ? 'droit' : `${j.angle}° ${j.sens}`)).join(', ');
+  const angles = esc.jonctions.map((j) => (j.angle === 0 ? 'droit' : `${j.angle}° ${j.sens || 'sens à préciser'}`)).join(', ');
   return `${nj} ${nj > 1 ? 'tournants / paliers' : 'tournant / palier'} (${types} ; ${angles})${tour ? '' : ''}`;
 }

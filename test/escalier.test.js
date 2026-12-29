@@ -187,3 +187,11 @@ test('ouverture à hauteur variable (dessus en pente) : dessin et 3D', () => {
   const svg = murFace({ longueur: 611, ouvs: [], courant: o, mesure: 'hauteur', hauteur: 250, titre: 'Mur 6' });
   assert.ok(svg.includes('<polygon'), 'contour polygonal');
 });
+
+test('un tournant ajouté n\'a pas de sens choisi d\'avance (dessiné à gauche en attendant)', async () => {
+  const { nouvelEscalier, ajusterJonctions } = await import('../escalier.js');
+  const e = nouvelEscalier();
+  ajusterJonctions(e, 2);
+  assert.equal(e.jonctions[0].sens, null);
+  assert.equal(e.jonctions[1].sens, null);
+});

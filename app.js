@@ -1504,8 +1504,8 @@ function etapeEscalierJonction(k, j) {
         <div class="lignes" style="margin-bottom:10px"><button type="button" class="sec ${jo.type === 'palier' ? 'on' : ''}" data-type="palier">Palier</button><button type="button" class="sec ${jo.type === 'balance' ? 'on' : ''}" data-type="balance">Marches balancées</button></div>
         ${jo.type === 'balance' ? '' : `<label>Après le palier, l'escalier tourne de</label>
         <div class="lignes" style="margin-bottom:10px">${[[0, 'Tout droit'], [90, '90°'], [180, '180°']].map(([a, l]) => `<button type="button" class="sec ${jo.angle === a ? 'on' : ''}" data-angle="${a}">${l}</button>`).join('')}</div>`}
-        ${(jo.type !== 'balance' && jo.angle === 0) ? '' : `<label>${jo.type === 'balance' ? 'Le tournant (3 marches en éventail, 90°) va vers la' : 'Vers la'}</label>
-        <div class="lignes" style="margin-bottom:10px"><button type="button" class="sec ${jo.sens !== 'droite' ? 'on' : ''}" data-sens="gauche">Gauche</button><button type="button" class="sec ${jo.sens === 'droite' ? 'on' : ''}" data-sens="droite">Droite</button></div>`}
+        ${(jo.type !== 'balance' && jo.angle === 0) ? '' : `<label>${jo.type === 'balance' ? 'En montant, le tournant (3 marches en éventail, 90°) tourne vers votre' : 'En montant, l\'escalier tourne vers votre'}</label>
+        <div class="lignes" style="margin-bottom:10px"><button type="button" class="sec ${jo.sens === 'gauche' ? 'on' : ''}" data-sens="gauche">Gauche</button><button type="button" class="sec ${jo.sens === 'droite' ? 'on' : ''}" data-sens="droite">Droite</button></div>${jo.sens ? '' : '<p class="aide" style="margin-top:0">À choisir : en attendant, le dessin montre un tournant vers la gauche.</p>'}`}
         ${jo.type === 'balance' ? '' : `<div class="grille">${champ('Profondeur du palier (cm)', `tremies.${k}.escalier.jonctions.${j}.profondeur`, 'num plein')}</div>`}
       </div>
       <div id="resEsc"></div>`;
