@@ -4,7 +4,7 @@ import {
 import { planSVG, seuilSVG, legende, fmt } from './plan.js';
 import { construireTout, dessiner } from './vue3d.js';
 import { nouvelleTremie, origineTremie, refTremie, estRefTremie, indexTremie, polygoneTremieEtage } from './tremie.js';
-import { nouvelEscalier, ajusterJonctions, valeursEscalier, geometrieEscalier, hauteurAFranchir } from './escalier.js';
+import { nouvelEscalier, ajusterJonctions, texteEscalier, valeursEscalier, geometrieEscalier, hauteurAFranchir } from './escalier.js';
 import { planTremieSVG, planDepartSVG } from './plantremie.js';
 import { salles, poses, etagesSalles, ecartCommune, ouverturesVoisines, miroirOuverture, communesProbables, reajusterEtage, alignerSurDessous, raccorderHauteurs, TOLERANCE_REALIGNEMENT, nomSalle, ouvertureDe, rotationDeg, aligner, chevauchements, corriger, ouvertureLibres, entreeDepuis, texteDecalage, planEnsembleSVG } from './assemblage.js';
 import { porteFace, murEpaisseur, porteOuverture, boussole, ouvFace, seuilPassage, murFace, ouvertureHaut, murVide, murOuvertures, pictogramme } from './dessins.js';
@@ -1222,9 +1222,9 @@ function etapeTremies() {
       <p class="aide centre">Sans trémie, passez à l'écran suivant.</p>`;
     $('#dessin').innerHTML = planSVG(etat);
     $('#liste').innerHTML = etat.tremies.map((t, k) => `
-      <div class="carte" style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px">
-        <span>${t.sens === 'sol' ? '▼' : '▲'} Trémie ${k + 1} · ${SENS_TXT[t.sens]}${t.contour.ferme ? '' : ' <small>(à finir)</small>'}</span>
-        <span style="display:flex;gap:8px"><button type="button" class="sec" style="width:auto;flex:none" data-edit="${k}">Modifier</button><button type="button" class="danger" style="width:auto;flex:none" data-del="${k}">✕</button></span>
+      <div class="carte" style="margin-bottom:8px">
+        <p class="resume" style="margin:0 0 8px">${t.sens === 'sol' ? '▼' : '▲'} Trémie ${k + 1} · ${SENS_TXT[t.sens]}${t.contour.ferme ? '' : ' <small>(à finir)</small>'}<br><small>${esc(texteEscalier(t.escalier))}</small></p>
+        <div style="display:flex;gap:8px"><button type="button" class="sec" style="flex:1" data-edit="${k}">Modifier la trémie</button><button type="button" class="sec" style="flex:1" data-esc="${k}">Modifier l'escalier</button><button type="button" class="danger" style="width:auto;flex:none" data-del="${k}" aria-label="Supprimer cette trémie">✕</button></div>
       </div>`).join('');
     const ajouter = (sens) => {
       etat.tremies.push(nouvelleTremie(sens));
@@ -1234,6 +1234,7 @@ function etapeTremies() {
     $('#bTP').addEventListener('click', () => ajouter('plafond'));
     $('#bTS').addEventListener('click', () => ajouter('sol'));
     app.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => versEtape(titreTremie(Number(b.dataset.edit), 'coin'))));
+    app.querySelectorAll('[data-esc]').forEach((b) => b.addEventListener('click', () => versEtape(titreTremie(Number(b.dataset.esc), 'escalier'))));
     app.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', () => {
       const k = Number(b.dataset.del);
       const utilisee = salles(etat).some((s) => s.lien && s.lien.de === etat.pieces.length && s.lien.ouv === refTremie(k));
