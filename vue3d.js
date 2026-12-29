@@ -72,14 +72,16 @@ export function construire(etat) {
     const { H, bps } = profilMur(etat, i);
     const mine = ouvs.filter((x) => x.mur === i).map(({ o }) => {
       const d = DEF[o.type || 'porte'];
-      const s0 = Math.max(0.5, o.distanceCoinGauche), s1 = Math.min(L - 0.5, o.distanceCoinGauche + o.largeur);
+      // distance négative : l'ouverture s'enfonce dans le mur précédent (ou dépasse le coin suivant) : plus de montant dans le coin
+      const ouvG = o.distanceCoinGauche < -0.001, ouvD = o.distanceCoinGauche + o.largeur > L + 0.001;
+      const s0 = ouvG ? 0 : Math.max(0.5, o.distanceCoinGauche), s1 = ouvD ? L : Math.min(L - 0.5, o.distanceCoinGauche + o.largeur);
       const zr = (o.type || 'porte') !== 'porte' ? (o.allege != null && (o.allege >= 0 || (o.type === 'ouverture' && Number.isFinite(o.allege))) ? o.allege : d.allege) : 0;
       const z0 = Math.max(0, zr); // sous le sol : le mur s'arrête au sol, le haut de l'ouverture reste à zr + hauteur
       const pts = o.hauteurConstante === false && Array.isArray(o.points) ? o.points.filter((p) => p.x != null && p.h > 0).map((p) => ({ x: o.distanceCoinGauche + p.x, h: p.h })).sort((a, b) => a.x - b.x) : null;
       const variable = pts && pts.length >= 2;
       const hh = variable ? Math.max(...pts.map((p) => p.h)) : (o.hauteur > 0 ? o.hauteur : d.h);
       const topAt = (s) => zr + (variable ? interp(pts, s) : hh);
-      return { o, s0, s1, z0, z1: zr + hh, pts: variable ? pts : null, topAt };
+      return { o, s0, s1, ouvG, ouvD, z0, z1: zr + hh, pts: variable ? pts : null, topAt };
     }).filter((x) => x.s1 - x.s0 > 1);
     const cuts = new Set([0, L]);
     for (const b of bps) if (b > 0 && b < L) cuts.add(b);
@@ -112,8 +114,8 @@ export function construire(etat) {
         const rv = (a, b, c, d) => faces.push({ mur: i, kind: 'reveal', pts: [a, b, c, d] });
         const ty = x.o.type || 'porte';
         const zA = Math.min(x.topAt(x.s0 + 0.001), H(x.s0 + 0.001)), zB = Math.min(x.topAt(x.s1 - 0.001), H(x.s1 - 0.001)), zb = x.z0;
-        rv(I(x.s0, zb), I(x.s0, zA), O(x.s0, zA), O(x.s0, zb));
-        rv(I(x.s1, zb), I(x.s1, zB), O(x.s1, zB), O(x.s1, zb));
+        if (!x.ouvG) rv(I(x.s0, zb), I(x.s0, zA), O(x.s0, zA), O(x.s0, zb));
+        if (!x.ouvD) rv(I(x.s1, zb), I(x.s1, zB), O(x.s1, zB), O(x.s1, zb));
         if (zb > 0.5) rv(I(x.s0, zb), I(x.s1, zb), O(x.s1, zb), O(x.s0, zb));
         const ss = xs.filter((v) => v >= x.s0 - 0.001 && v <= x.s1 + 0.001);
         for (let q = 1; q < ss.length; q++) {
@@ -127,8 +129,8 @@ export function construire(etat) {
       const top = Math.min(H(x.s0), H(x.s1));
       const z1 = Math.min(x.z1, top), z0 = Math.min(x.z0, z1);
       const rev = (a, b, c, d) => faces.push({ mur: i, kind: 'reveal', pts: [a, b, c, d] });
-      rev(I(x.s0, z0), I(x.s0, z1), O(x.s0, z1), O(x.s0, z0));
-      rev(I(x.s1, z0), I(x.s1, z1), O(x.s1, z1), O(x.s1, z0));
+      if (!x.ouvG) rev(I(x.s0, z0), I(x.s0, z1), O(x.s0, z1), O(x.s0, z0));
+      if (!x.ouvD) rev(I(x.s1, z0), I(x.s1, z1), O(x.s1, z1), O(x.s1, z0));
       if (z0 > 0.5) rev(I(x.s0, z0), I(x.s1, z0), O(x.s1, z0), O(x.s0, z0));
       if (z1 < top - 0.5) rev(I(x.s0, z1), I(x.s1, z1), O(x.s1, z1), O(x.s0, z1));
       const type = x.o.type || 'porte';
