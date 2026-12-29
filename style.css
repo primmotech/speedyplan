@@ -102,3 +102,4 @@ header { position: sticky; }
 #b2d, #b3d { position: absolute; top: 8px; right: 14px; width: auto; min-height: 0; padding: 6px 16px; font-size: 14px; }
 #b2d { right: 78px; }
 #b2d[hidden], #b3d[hidden] { display: none; }
+.lignes button.sec.on { background: var(--accent-fonce); border-color: var(--accent); color: #fff; }

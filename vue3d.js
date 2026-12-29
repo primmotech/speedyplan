@@ -3,7 +3,8 @@
 import { analyser } from './geometry.js';
 import { listeOuvertures, contourExterieur } from './plan.js';
 import { salles, poses, vue, appliquer } from './assemblage.js';
-import { polygoneTremie, polygoneTremieEtage, estRefTremie, indexTremie } from './tremie.js';
+import { geometrieEscalier, hauteurAFranchir } from './escalier.js';
+import { polygoneTremie, polygoneTremieEtage, estRefTremie, indexTremie, refTremie } from './tremie.js';
 
 const DEF = { porte: { h: 215, allege: 0 }, ouverture: { h: 215, allege: 0 }, fenetre: { h: 110, allege: 90 } };
 const HBASE = 250;
@@ -157,6 +158,21 @@ export function construireTout(etat) {
       if (f.kind === 'floor') { nf.z = dz; nf.trous = trous.map((g) => g.map((p) => T({ x: p.x, y: -p.y, z: 0 }))); }
       faces.push(nf);
     }
+    // Escaliers des trémies de cette pièce : marches (dessus) et contremarches.
+    (s.tremies || []).forEach((t, k) => {
+      if (!t.escalier || !t.escalier.present) return;
+      let hc;
+      if (t.sens === 'sol') { const e = sl.findIndex((x) => x && x.lien && x.lien.de === j && x.lien.ouv === refTremie(k)); hc = e >= 0 && modeles[e] ? modeles[e].hmax : undefined; }
+      const H = hauteurAFranchir(s, t, hc);
+      const g = geometrieEscalier(s, t, t.escalier, H);
+      if (!g) return;
+      const bas = t.sens === 'sol' ? dz - H : dz;
+      const P3 = (p, z) => T({ x: p.x, y: -p.y, z: bas + z });
+      g.marches.forEach((mc) => {
+        faces.push({ mur: -2, kind: 'stair', pts: mc.poly.map((p) => P3(p, mc.z)) });
+        if (mc.riser) faces.push({ mur: -2, kind: 'stairR', pts: [P3(mc.riser[0], mc.z - g.contremarche), P3(mc.riser[1], mc.z - g.contremarche), P3(mc.riser[1], mc.z), P3(mc.riser[0], mc.z)] });
+      });
+    });
     for (const o of m.sortant) {
       const ox = o.x, oy = -o.y;
       sortant.push({ x: pose.c * ox - pose.s * oy, y: -(pose.s * ox + pose.c * oy) });
@@ -174,7 +190,7 @@ export function construireTout(etat) {
   return { faces, sortant, centre: { x: cx, y: cy, z: (zmin + zmax) / 2 }, rayon: Math.hypot(rayon, demi), hmax };
 }
 
-const COULEURS = { inner: [58, 82, 105], outer: [86, 118, 148], cap: [150, 180, 205], reveal: [105, 134, 160], floor: [34, 50, 64] };
+const COULEURS = { inner: [58, 82, 105], outer: [86, 118, 148], cap: [150, 180, 205], reveal: [105, 134, 160], floor: [34, 50, 64], stair: [214, 170, 90], stairR: [150, 115, 60] };
 const LUMIERE = (() => { const v = [-0.35, -0.5, 0.8], l = Math.hypot(...v); return v.map((x) => x / l); })();
 
 function normale(pts) {

@@ -4,6 +4,7 @@ import {
 import { planSVG, seuilSVG, legende, fmt } from './plan.js';
 import { construireTout, dessiner } from './vue3d.js';
 import { nouvelleTremie, origineTremie, refTremie, estRefTremie, indexTremie, polygoneTremieEtage } from './tremie.js';
+import { nouvelEscalier, ajusterJonctions, valeursEscalier, geometrieEscalier, hauteurAFranchir } from './escalier.js';
 import { planTremieSVG, planDepartSVG } from './plantremie.js';
 import { salles, poses, etagesSalles, ecartCommune, ouverturesVoisines, miroirOuverture, communesProbables, reajusterEtage, TOLERANCE_REALIGNEMENT, nomSalle, ouvertureDe, rotationDeg, aligner, chevauchements, corriger, ouvertureLibres, entreeDepuis, texteDecalage, planEnsembleSVG } from './assemblage.js';
 import { porteFace, murEpaisseur, porteOuverture, boussole, ouvFace, seuilPassage, murFace, ouvertureHaut, murVide, murOuvertures, pictogramme } from './dessins.js';
@@ -281,6 +282,16 @@ function parcours() {
     P.push({ t: titreTremie(k, 'distances'), f: () => etapeTremieDistances(k) });
     P.push({ t: titreTremie(k, 'contour'), f: () => etapeTremieContour(k) });
     P.push({ t: titreTremie(k, 'plancher'), f: () => etapeTremiePlancher(k) });
+    const es = escalierDe(tr);
+    P.push({ t: titreTremie(k, 'escalier'), f: () => etapeEscalierQuestion(k) });
+    if (es.present) {
+      P.push({ t: titreTremie(k, 'escalier · arrivée'), f: () => etapeEscalierArrivee(k) });
+      P.push({ t: titreTremie(k, 'escalier · largeur'), f: () => etapeEscalierLargeur(k) });
+      es.volees.forEach((_, j) => {
+        P.push({ t: titreTremie(k, `escalier · volée ${j + 1}`), f: () => etapeEscalierVolee(k, j) });
+        if (j < es.jonctions.length) P.push({ t: titreTremie(k, `escalier · tournant ${j + 1}`), f: () => etapeEscalierJonction(k, j) });
+      });
+    }
   });
   P.push({ t: 'Plan terminé', f: etapePlanFinal });
   P.push({ t: 'Pièces', f: etapePieces });
@@ -1261,6 +1272,122 @@ function etapeTremiePlancher(k) {
     dessin: () => planTremieSVG(etat, t, 'plancher'),
     corps: champ('Épaisseur du plancher (cm)', `tremies.${k}.plancher`, 'num plein'),
   });
+}
+
+// ---------- Escalier d'une trémie ----------
+const escalierDe = (tr) => { if (!tr.escalier) tr.escalier = nouvelEscalier(); return tr.escalier; };
+const geomEscalier = (k) => {
+  const t = etat.tremies[k];
+  return geometrieEscalier(etat, t, escalierDe(t), hauteurAFranchir(etat, t));
+};
+const resumeEscalier = (k) => {
+  const g = geomEscalier(k);
+  return g ? `<p class="resume centre">Hauteur à franchir : <b>${fmt(g.hauteur)} cm</b> · <b>${g.nbMarches}</b> marches + palier(s) · contremarche calculée : <b>${fmt(g.contremarche)} cm</b></p>` : '';
+};
+function ecranEscalier(k, { aide, focus, corps, mode = 'escalier', apres }) {
+  const t = etat.tremies[k];
+  app.innerHTML = `<div class="plan" id="dessin"></div><p class="aide">${aide}</p><div class="carte" id="corpsEsc">${corps}</div><div id="resEsc"></div>`;
+  const maj = () => {
+    $('#dessin').innerHTML = planTremieSVG(etat, t, mode, { escalier: geomEscalier(k), focus });
+    $('#resEsc').innerHTML = resumeEscalier(k);
+    apres && apres();
+  };
+  lier(app, maj);
+  maj();
+  app.querySelectorAll('input[type="text"]').forEach((inp) => inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); aller(etat.etape + 1); } }));
+  const premier = app.querySelector('input[data-num]');
+  if (premier) premier.focus();
+  return maj;
+}
+
+/** Y a-t-il un escalier, et combien de paliers ou tournants entre le bas et le haut ? */
+function etapeEscalierQuestion(k) {
+  const t = etat.tremies[k], es = escalierDe(t);
+  const rendre = () => {
+    app.innerHTML = `
+      <div class="plan" id="dessin"></div>
+      <p class="aide">Un escalier passe-t-il par cette trémie ?</p>
+      <div class="lignes" style="margin-bottom:12px"><button type="button" id="eOui" class="sec ${es.present === true ? 'on' : ''}">Oui</button><button type="button" id="eNon" class="sec ${es.present === false ? 'on' : ''}">Non</button></div>
+      <div id="nbJ" ${es.present ? '' : 'hidden'}>
+        <p class="aide">Combien de paliers ou de tournants y a-t-il entre le bas et le haut de l'escalier ? (0 : escalier droit ; 1 : un quart tournant ou un palier ; 2 : un tournant en bas et un en haut, « double quart tournant »…)</p>
+        <div class="lignes" style="margin-bottom:12px">${[0, 1, 2, 3].map((n) => `<button type="button" class="sec ${es.jonctions.length === n ? 'on' : ''}" data-n="${n}">${n}</button>`).join('')}</div>
+      </div>
+      <div id="resEsc"></div>`;
+    $('#dessin').innerHTML = planTremieSVG(etat, t, 'escalier', { escalier: geomEscalier(k) });
+    $('#resEsc').innerHTML = es.present ? resumeEscalier(k) : '';
+    $('#eOui').addEventListener('click', () => { es.present = true; sauver(); rendre(); barre(); });
+    $('#eNon').addEventListener('click', () => { es.present = false; sauver(); rendre(); barre(); });
+    app.querySelectorAll('[data-n]').forEach((b) => b.addEventListener('click', () => { ajusterJonctions(es, Number(b.dataset.n)); sauver(); rendre(); barre(); }));
+  };
+  rendre();
+}
+
+/** Côté de la trémie où arrive le haut de l'escalier, et décalage de l'axe. */
+function etapeEscalierArrivee(k) {
+  const t = etat.tremies[k], es = escalierDe(t);
+  if (es.cote == null) { es.cote = 0; sauver(); }
+  ecranEscalier(k, {
+    aide: `Touchez le côté de la trémie par lequel l'escalier arrive à ${t.sens === 'sol' ? 'ce niveau (en haut de l\'escalier)' : 'l\'étage (en haut de l\'escalier)'}. Ensuite, si l'escalier n'est pas centré sur ce côté, donnez le décalage (positif vers la fin du côté, négatif vers le début).`,
+    mode: 'cote',
+    corps: champ('Décalage de l\'axe par rapport au milieu du côté (cm, 0 = centré)', `tremies.${k}.escalier.decalage`, 'num plein'),
+  });
+  $('#dessin').addEventListener('click', (e) => {
+    const c = e.target.closest('[data-cote]');
+    if (!c) return;
+    es.cote = Number(c.dataset.cote); sauver();
+    $('#dessin').innerHTML = planTremieSVG(etat, t, 'cote', { escalier: geomEscalier(k) });
+    $('#resEsc').innerHTML = resumeEscalier(k);
+  });
+}
+
+function etapeEscalierLargeur(k) {
+  const es = escalierDe(etat.tremies[k]);
+  ecranEscalier(k, {
+    aide: 'Mesurez la largeur de l\'escalier (l\'emmarchement), d\'un bord à l\'autre des marches.',
+    corps: champ('Largeur de l\'escalier (cm)', `tremies.${k}.escalier.largeur`, 'num plein'),
+  });
+}
+
+/** Une volée droite : nombre de marches et longueur horizontale mesurée sur la ligne de foulée. */
+function etapeEscalierVolee(k, j) {
+  const es = escalierDe(etat.tremies[k]);
+  const nbV = es.volees.length;
+  const nom = nbV === 1 ? 'L\'escalier' : j === 0 ? 'La première volée (en bas)' : j === nbV - 1 ? 'La dernière volée (en haut)' : `La volée ${j + 1}`;
+  const idx = 2 * j;
+  ecranEscalier(k, {
+    focus: idx,
+    aide: `${nom} (en rouge) : comptez ses marches (sans palier ni marches balancées) et mesurez sa longueur horizontale, du début de la première marche à la fin de la dernière.`,
+    corps: `<div class="grille">${champ('Nombre de marches', `tremies.${k}.escalier.volees.${j}.marches`, 'num')}${champ('Longueur horizontale (cm)', `tremies.${k}.escalier.volees.${j}.longueur`, 'num')}</div>`,
+  });
+}
+
+/** Un tournant ou palier entre deux volées : type, angle, sens, profondeur. */
+function etapeEscalierJonction(k, j) {
+  const t = etat.tremies[k], es = escalierDe(t), jo = es.jonctions[j];
+  const idx = 2 * j + 1;
+  const rendre = () => {
+    app.innerHTML = `
+      <div class="plan" id="dessin"></div>
+      <p class="aide">Tournant ${j + 1} (en rouge), entre la volée ${j + 1} et la volée ${j + 2}.</p>
+      <div class="carte">
+        <label>Type</label>
+        <div class="lignes" style="margin-bottom:10px"><button type="button" class="sec ${jo.type === 'palier' ? 'on' : ''}" data-type="palier">Palier</button><button type="button" class="sec ${jo.type === 'balance' ? 'on' : ''}" data-type="balance">Marches balancées</button></div>
+        ${jo.type === 'balance' ? '' : `<label>Après le palier, l'escalier tourne de</label>
+        <div class="lignes" style="margin-bottom:10px">${[[0, 'Tout droit'], [90, '90°'], [180, '180°']].map(([a, l]) => `<button type="button" class="sec ${jo.angle === a ? 'on' : ''}" data-angle="${a}">${l}</button>`).join('')}</div>`}
+        ${(jo.type !== 'balance' && jo.angle === 0) ? '' : `<label>${jo.type === 'balance' ? 'Le tournant (3 marches en éventail, 90°) va vers la' : 'Vers la'}</label>
+        <div class="lignes" style="margin-bottom:10px"><button type="button" class="sec ${jo.sens !== 'droite' ? 'on' : ''}" data-sens="gauche">Gauche</button><button type="button" class="sec ${jo.sens === 'droite' ? 'on' : ''}" data-sens="droite">Droite</button></div>`}
+        ${jo.type === 'balance' ? '' : `<div class="grille">${champ('Profondeur du palier (cm)', `tremies.${k}.escalier.jonctions.${j}.profondeur`, 'num plein')}</div>`}
+      </div>
+      <div id="resEsc"></div>`;
+    $('#dessin').innerHTML = planTremieSVG(etat, t, 'escalier', { escalier: geomEscalier(k), focus: idx });
+    $('#resEsc').innerHTML = resumeEscalier(k);
+    const re = () => { sauver(); rendre(); };
+    app.querySelectorAll('[data-type]').forEach((b) => b.addEventListener('click', () => { jo.type = b.dataset.type; if (jo.type === 'balance') jo.angle = 90; re(); }));
+    app.querySelectorAll('[data-angle]').forEach((b) => b.addEventListener('click', () => { jo.angle = Number(b.dataset.angle); re(); }));
+    app.querySelectorAll('[data-sens]').forEach((b) => b.addEventListener('click', () => { jo.sens = b.dataset.sens; re(); }));
+    lier(app, () => { $('#dessin').innerHTML = planTremieSVG(etat, t, 'escalier', { escalier: geomEscalier(k), focus: idx }); $('#resEsc').innerHTML = resumeEscalier(k); });
+  };
+  rendre();
 }
 
 /** À l'étage (ou à la cave) : on part du coin de la trémie pour situer le coin de départ de nos mesures. */

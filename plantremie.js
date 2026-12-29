@@ -60,6 +60,8 @@ export function planTremieSVG(room, trOrig, mode, opt = {}) {
   }
   else if (origine) tous.push(origine.T0);
 
+  if (opt.escalier) for (const m of opt.escalier.marches) tous.push(...m.poly);
+  if (opt.escalier) for (const q of opt.escalier.pieces) tous.push(...q.poly);
   const xs = tous.map((p) => p.x), ys = tous.map((p) => p.y);
   const taille = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), 100);
   const police = taille / 26, trait = taille / 170, marge = police * 3.2;
@@ -108,6 +110,32 @@ export function planTremieSVG(room, trOrig, mode, opt = {}) {
   // Trémie terminée.
   if (poly && mode !== 'contour') {
     svg += `<polygon points="${poly.map(Pt).join(' ')}" fill="rgba(199,146,234,.25)" stroke="${VIOLET}" stroke-width="${r(trait * 2)}" stroke-dasharray="${r(trait * 6)} ${r(trait * 4)}"/>`;
+  }
+
+  // Choix du côté d'arrivée de l'escalier : les côtés de la trémie sont cliquables.
+  if (mode === 'cote' && poly) {
+    poly.forEach((p, i) => {
+      const q = poly[(i + 1) % poly.length], choisi = tr.escalier && tr.escalier.cote === i;
+      svg += `<line data-cote="${i}" x1="${r(p.x)}" y1="${r(p.y)}" x2="${r(q.x)}" y2="${r(q.y)}" stroke="${choisi ? ROUGE : '#ff9a9a'}" stroke-width="${r(trait * (choisi ? 7 : 5))}" stroke-linecap="round" style="cursor:pointer"/>`;
+      const mx = (p.x + q.x) / 2, my = (p.y + q.y) / 2;
+      svg += `<circle data-cote="${i}" cx="${r(mx)}" cy="${r(my)}" r="${r(police * 0.95)}" fill="${choisi ? ROUGE : 'rgba(255,77,77,.35)'}" stroke="${ROUGE}" stroke-width="${r(trait * 1.2)}" style="cursor:pointer"/><text x="${r(mx)}" y="${r(my + police * 0.32)}" fill="#fff" font-size="${r(police * 0.9)}" font-weight="700" text-anchor="middle" pointer-events="none" ${FONT}>${i + 1}</text>`;
+    });
+  }
+
+  // Escalier (vu de dessus, du bas vers le haut) ; opt.focus : l'élément mis en évidence (indice dans le tableau des pièces).
+  if (opt.escalier) {
+    const g = opt.escalier;
+    g.pieces.forEach((p, i) => {
+      const f = opt.focus === i;
+      const col = p.type === 'volee' ? 'rgba(155,209,107,.22)' : 'rgba(240,180,41,.25)';
+      svg += `<polygon points="${p.poly.map(Pt).join(' ')}" fill="${f ? 'rgba(255,77,77,.28)' : col}" stroke="${f ? ROUGE : '#9bd16b'}" stroke-width="${r(trait * (f ? 2.6 : 1.4))}" stroke-linejoin="round"/>`;
+    });
+    for (const m of g.marches) svg += `<polygon points="${m.poly.map(Pt).join(' ')}" fill="none" stroke="#9bd16b" stroke-width="${r(trait * 0.8)}" stroke-opacity=".8"/>`;
+    const t = g.haut;
+    const fin = { x: t.centre.x + t.direction.x * police * 2.2, y: t.centre.y + t.direction.y * police * 2.2 };
+    { const d = t.direction, pn = { x: -d.y, y: d.x }, h = police * 0.8, b = { x: t.centre.x + d.x * police * 0.2, y: t.centre.y + d.y * police * 0.2 };
+      svg += `<polygon points="${Pt({ x: fin.x, y: fin.y })} ${Pt({ x: fin.x - d.x * h + pn.x * h * 0.6, y: fin.y - d.y * h + pn.y * h * 0.6 })} ${Pt({ x: fin.x - d.x * h - pn.x * h * 0.6, y: fin.y - d.y * h - pn.y * h * 0.6 })}" fill="#9bd16b"/><line x1="${r(b.x)}" y1="${r(b.y)}" x2="${r(fin.x - d.x * h)}" y2="${r(fin.y - d.y * h)}" stroke="#9bd16b" stroke-width="${r(trait * 2.2)}"/>`; }
+    svg += `<text x="${r(fin.x + t.direction.x * police * 1.5)}" y="${r(fin.y + t.direction.y * police * 1.5 + police * 0.3)}" fill="#9bd16b" font-size="${r(police * 0.85)}" font-weight="700" text-anchor="middle" ${FONT}>étage</text>`;
   }
 
   // Trémie exemple (distances pas encore données ou contour pas encore mesuré).
