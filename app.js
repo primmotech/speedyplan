@@ -2037,7 +2037,10 @@ function etapePieces() {
       }
     }
     let infoAlign = '';
-    if (sl.length > 1 && sl[sl.length - 1].lien && !alignFait) {
+    // Tant que l'épaisseur de tous les murs n'est pas donnée, on n'aligne rien : les mesures sont intérieures et l'alignement serait faussé.
+    const epOk = (x) => !!(x && x.piece && x.piece.ferme && x.piece.murs.every((_, i) => x.epaisseurs && x.epaisseurs[i] > 0));
+    const toutesEp = sl.every(epOk);
+    if (sl.length > 1 && sl[sl.length - 1].lien && !alignFait && epOk(sl[sl.length - 1])) {
       alignFait = true;
       const ra = aligner(sl, sl.length - 1);
       if (ra.applique) {
@@ -2065,9 +2068,10 @@ function etapePieces() {
     zone.innerHTML = `${rapportRealign}${infoCommunes}${infoAlign}${alertesAlign}${alertes}
       <p class="resume centre">${sl.length} pièce${sl.length > 1 ? 's' : ''} mesurée${sl.length > 1 ? 's' : ''}${nonPlacees ? ' (certaines ne sont pas placées)' : ''}</p>
       ${carteSelection(sl)}
-      ${nbNiveau > 1 && pieceChoisie == null ? '<div class="lignes" style="margin-bottom:12px"><button id="bRealign" type="button" class="sec">Réaligner les murs de l\'étage</button></div>' : ''}
-      ${pieceChoisie == null && niveaux.includes(niveauVu > 0 ? niveauVu - 1 : niveauVu + 1) && niveauVu !== 0 ? `<div class="lignes" style="margin-bottom:12px"><button id="bDessous" type="button" class="sec">Aligner les façades ${niveauVu > 0 ? 'sur celles du dessous' : 'de la cave sur celles du rez'}</button></div><div class="lignes" style="margin-bottom:12px"><button id="bDessousInt" type="button" class="sec">Aligner les murs intérieurs ${niveauVu > 0 ? 'sur ceux du dessous' : 'de la cave sur ceux du rez'}</button></div>` : ''}
+      ${toutesEp && nbNiveau > 1 && pieceChoisie == null ? '<div class="lignes" style="margin-bottom:12px"><button id="bRealign" type="button" class="sec">Réaligner les murs de l\'étage</button></div>' : ''}
+      ${toutesEp && pieceChoisie == null && niveaux.includes(niveauVu > 0 ? niveauVu - 1 : niveauVu + 1) && niveauVu !== 0 ? `<div class="lignes" style="margin-bottom:12px"><button id="bDessous" type="button" class="sec">Aligner les façades ${niveauVu > 0 ? 'sur celles du dessous' : 'de la cave sur celles du rez'}</button></div><div class="lignes" style="margin-bottom:12px"><button id="bDessousInt" type="button" class="sec">Aligner les murs intérieurs ${niveauVu > 0 ? 'sur ceux du dessous' : 'de la cave sur ceux du rez'}</button></div>` : ''}
       ${pieceChoisie == null && nbNiveau >= 1 ? '<div class="lignes" style="margin-bottom:12px"><button id="bRaccord" type="button" class="sec">Raccorder les hauteurs des murs (pentes)</button></div>' : ''}
+      ${!toutesEp && sl.length > 1 ? '<p class="aide centre">L\'alignement des murs sera proposé quand l\'épaisseur de tous les murs aura été donnée.</p>' : ''}
       <p class="aide centre">Voulez-vous ajouter une pièce ?</p>
       ${BOUTONS_FICHIER}
       <div class="lignes" style="margin:12px 0"><button id="bSupprFiche" type="button" class="danger">Supprimer tout le plan</button></div>
