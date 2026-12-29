@@ -33,7 +33,7 @@ export function legende(etat) {
   const p = etat.entree.porte;
   if (p.largeur > 0) {
     const vit = [p.vitreHaut && 'vitrée en haut', p.vitreBas && 'vitrée en bas'].filter(Boolean).join(' et ');
-    lignes.push(`${p.type === 'ouverture' ? 'Ouverture libre' : 'Porte'} ${fmt(p.largeur)} × ${p.hauteur ? fmt(p.hauteur) : '?'} cm${vit ? ', ' + vit : ''}`);
+    lignes.push(`${p.type === 'ouverture' ? 'Ouverture libre' : p.type === 'fenetre' ? 'Fenêtre' : 'Porte'} ${fmt(p.largeur)} × ${p.hauteur ? fmt(p.hauteur) : '?'} cm${vit ? ', ' + vit : ''}`);
   }
   const nb = (t) => (etat.ouvertures || []).filter((o) => o.type === t).length;
   const plus = [nb('porte') && `${nb('porte')} autre(s) porte(s)`, nb('fenetre') && `${nb('fenetre')} fenêtre(s)`, nb('ouverture') && `${nb('ouverture')} ouverture(s) libre(s)`].filter(Boolean);
@@ -129,9 +129,19 @@ export function planSVG(etat, opt = {}) {
     for (const [x, y] of [[o.distanceCoinGauche, -ra], [o.distanceCoinGauche + o.largeur, ra], [o.distanceCoinGauche, ra], [o.distanceCoinGauche + o.largeur, -ra]]) { const t = T(x, y); xs.push(t.x); ys.push(t.y); }
   }
   let minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+  // Zoom sur le mur dont on parle (écrans d'ouvertures) : le mur, un peu de profondeur vers l'intérieur et les coins voisins.
+  if (opt.zoom && opt.murActif != null && opt.murActif < n) {
+    const p0 = pts[opt.murActif], q0 = pts[opt.murActif + 1];
+    const L0 = Math.hypot(q0.x - p0.x, q0.y - p0.y) || 1;
+    const D = Math.max(L0 * 0.3, 90);
+    const ix = -(q0.y - p0.y) / L0 * D, iy = (q0.x - p0.x) / L0 * D; // vers l'intérieur
+    const ex = -ix / D * L0 * 0.27, ey = -iy / D * L0 * 0.27; // vers l'extérieur : place des cotes et du titre
+    const bx = [p0.x, q0.x, p0.x + ix, q0.x + ix, p0.x + ex, q0.x + ex], by = [p0.y, q0.y, p0.y + iy, q0.y + iy, p0.y + ey, q0.y + ey];
+    minX = Math.min(...bx); maxX = Math.max(...bx); minY = Math.min(...by); maxY = Math.max(...by);
+  }
   const taille = Math.max(maxX - minX, maxY - minY, 100);
   const police = taille / 24;
-  const marge = police * 3.4;
+  const marge = police * (opt.zoom ? 3.6 : 3.4);
   minX -= marge; maxX += marge; minY -= marge; maxY += marge;
   const R = taille * 0.07;
   const avecNord = etat.azimut != null;
@@ -241,7 +251,7 @@ export function planSVG(etat, opt = {}) {
 
   // Coin de départ : le coin gauche.
   svg += `<circle cx="0" cy="0" r="${r(trait * 2.4)}" fill="${c.mur}"/>`;
-  svg += `<text x="${r(-police * 0.4)}" y="${r(-police * 1.1)}" fill="${c.doux}" font-size="${r(police * 0.75)}" text-anchor="end" ${FONT}>départ</text>`;
+  if (!opt.zoom) svg += `<text x="${r(-police * 0.4)}" y="${r(-police * 1.1)}" fill="${c.doux}" font-size="${r(police * 0.75)}" text-anchor="end" ${FONT}>départ</text>`;
 
   // Flèche du nord (vecteur du nord dans ce dessin = (sin α, cos α), α = direction visée vers la porte).
   if (avecNord) {

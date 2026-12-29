@@ -138,7 +138,7 @@ function ecranMesure({ aide, dessin, corps, apres, sansCadre = false, planMur = 
     <p class="aide">${aide}</p>
     <div class="${sansCadre ? 'hors' : 'carte'}">${corps}</div>`;
   const maj = () => {
-    if (planMur != null) $('#mini').innerHTML = planSVG(etat, planMur >= 0 ? { murActif: planMur } : {});
+    if (planMur != null) $('#mini').innerHTML = planSVG(etat, planMur >= 0 ? { murActif: planMur, zoom: true } : {});
     $('#dessin').innerHTML = dessin();
     apres && apres();
   };
@@ -217,9 +217,9 @@ const ETAPES_BASE = [
   { t: 'Nom de la pièce', f: etapeNomPiece },
   { t: 'Type de l\'ouverture d\'entrée', f: etapeTypeEntree },
   { t: 'Épaisseur du mur', f: etapeEpaisseur },
-  { t: 'Position de la porte', f: () => etapePorteMesure('distance', `Du coin gauche au bord gauche ${entreeNom().de} (cm)`, 'entree.porte.distanceCoinGauche', `À l'intérieur, face à ${entreeNom().la} : le coin gauche est celui que vous avez à votre main gauche. C\'est aussi le coin où vous finirez la mesure.`) },
-  { t: 'Largeur de la porte', f: () => etapePorteMesure('largeur', `Largeur ${entreeNom().de} (cm)`, 'entree.porte.largeur', `Mesurez la largeur ${entreeNom().de}, cadre compris ou non, comme vous le souhaitez, mais toujours pareil.`) },
-  { t: 'Hauteur de la porte', f: () => etapeHauteurOuv(porte(), 'entree.porte', () => porteFace('hauteur', porte(), ctxMur(0, 'entree')), typeEntree() === 'porte' ? `Mesurez la hauteur ${entreeNom().de}, du sol au haut du cadre.` : `Mesurez la hauteur ${entreeNom().de} : du bas au haut du cadre.`, 0) },
+  { t: 'Position de l\'ouverture d\'entrée', f: () => etapePorteMesure('distance', `Du coin gauche au bord gauche ${entreeNom().de} (cm)`, 'entree.porte.distanceCoinGauche', `À l'intérieur, face à ${entreeNom().la} : le coin gauche est celui que vous avez à votre main gauche. C\'est aussi le coin où vous finirez la mesure.`) },
+  { t: 'Largeur de l\'ouverture d\'entrée', f: () => etapePorteMesure('largeur', `Largeur ${entreeNom().de} (cm)`, 'entree.porte.largeur', `Mesurez la largeur ${entreeNom().de}, cadre compris ou non, comme vous le souhaitez, mais toujours pareil.`) },
+  { t: 'Hauteur de l\'ouverture d\'entrée', f: () => etapeHauteurOuv(porte(), 'entree.porte', () => porteFace('hauteur', porte(), ctxMur(0, 'entree')), typeEntree() === 'porte' ? `Mesurez la hauteur ${entreeNom().de}, du sol au haut du cadre.` : `Mesurez la hauteur ${entreeNom().de} : du bas au haut du cadre.`, 0) },
   { t: 'Allège', f: etapeAllegeEntree },
   { t: 'Vitrage', f: etapeVitrage },
   { t: 'Ouverture', f: etapeOuverture },
@@ -271,7 +271,7 @@ function etapeNomPiece() {
 const ETAPES_SUITE = () => [
   { t: 'Nom de la pièce', f: etapeNomPiece },
   { t: 'Marche de passage', f: etapeSeuilPassage },
-  { t: 'Position de la porte', f: () => etapePorteMesure('distance', 'Du coin gauche au bord gauche de l\'ouverture (cm)', 'entree.porte.distanceCoinGauche', 'Vous venez de passer l\'ouverture et vous êtes dans la nouvelle pièce, face au mur par lequel vous êtes entré : ce sera le mur 1. Le coin gauche est celui que vous avez à votre main gauche, c\'est aussi le coin où vous finirez la mesure.') },
+  { t: 'Position de l\'ouverture d\'entrée', f: () => etapePorteMesure('distance', 'Du coin gauche au bord gauche de l\'ouverture (cm)', 'entree.porte.distanceCoinGauche', 'Vous venez de passer l\'ouverture et vous êtes dans la nouvelle pièce, face au mur par lequel vous êtes entré : ce sera le mur 1. Le coin gauche est celui que vous avez à votre main gauche, c\'est aussi le coin où vous finirez la mesure.') },
   ETAPES_BASE.find((e) => e.t === 'Murs'),
 ];
 
@@ -481,14 +481,14 @@ function capDepuisQuaternion([x, y, z, w]) {
 function texteFacade() {
   if (etat.azimut == null) return '';
   const f = orientationFacade(etat.azimut);
-  return `Visée vers la porte : <b>${Math.round(etat.azimut)}°</b> (${nomCardinal(etat.azimut)}) · ` +
+  return `Visée vers l'entrée : <b>${Math.round(etat.azimut)}°</b> (${nomCardinal(etat.azimut)}) · ` +
     `façade orientée vers le <b>${nomCardinal(f).toLowerCase()}</b> (${Math.round(f)}°)`;
 }
 
 function etapeBoussole() {
   app.innerHTML = `
     <div class="plan" id="dessin"></div>
-    <p class="aide">Placez-vous dans la rue, face au bien. Visez la porte d'entrée avec le téléphone
+    <p class="aide">Placez-vous dans la rue, face au bien. Visez l'entrée avec le téléphone
       (tenu comme pour une photo, ou à plat avec le haut vers la porte), puis figez la valeur. L'angle à mesurer est l'arc rouge, compté depuis le nord.</p>
     <div class="carte">
       <div class="gros" id="cap">—</div>
@@ -579,7 +579,7 @@ function etapeBoussole() {
 // ---------- Seuil ----------
 function etapeSeuil() {
   ecranMesure({
-    aide: 'Vous êtes dehors, face à la porte. Mesurez la hauteur du seuil : du sol (route ou trottoir) jusqu\'au bas de la porte, c\'est la flèche rouge. Si la porte est au niveau du sol, mettez 0.',
+    aide: 'Vous êtes dehors, face à l\'entrée. Mesurez la hauteur du seuil : du sol (route ou trottoir) jusqu\'au bas de l\'ouverture d\'entrée, c\'est la flèche rouge. Si elle est au niveau du sol, mettez 0.',
     dessin: () => seuilSVG(etat.seuil.hauteur),
     corps: champ('Hauteur du seuil (cm)', 'seuil.hauteur', 'num'),
     apres: () => {
@@ -673,7 +673,7 @@ function etapeMurs() {
   app.innerHTML = `
     <div class="plan" id="plan"></div>
     <div class="carte">
-      <p class="aide">Face au mur de la porte, partez du coin gauche et mesurez le mur d'entrée, puis tournez dans le sens des aiguilles d'une montre. Le dernier mur revient au coin gauche. La valeur à saisir est en rouge sur le dessin.</p>
+      <p class="aide">Face au mur d'entrée, partez du coin gauche et mesurez le mur d'entrée, puis tournez dans le sens des aiguilles d'une montre. Le dernier mur revient au coin gauche. La valeur à saisir est en rouge sur le dessin.</p>
       <div class="entete-mur"><span></span><span>Longueur (cm)</span><span>Angle avec le suivant (°)</span><span></span></div>
       <div id="lignes"></div>
       <div id="ajout">
@@ -847,7 +847,7 @@ function majMurs() {
     html += `<p class="resume">Surface : <b>${fmt(a.aire / 10000)} m²</b> (${murs.length} murs)</p>`;
     const p = porte();
     if (p.largeur > 0 && p.distanceCoinGauche != null && p.distanceCoinGauche + p.largeur > murs[0].longueur) {
-      html += `<p class="danger-t">La porte dépasse la longueur du mur 1.</p>`;
+      html += `<p class="danger-t">L'ouverture d'entrée dépasse la longueur du mur 1.</p>`;
     }
     boutons += '<button id="bSuite" type="button">Suite : les ouvertures des murs ›</button><button id="bRouvrir" type="button" class="sec">Ajouter ou corriger des murs</button>';
     st.innerHTML = `<div class="carte">${html}</div><div class="lignes" style="margin-bottom:12px">${boutons}</div>`;
@@ -929,7 +929,7 @@ function etapeNbOuv(i) {
   const premier = i === 0 && !(etat.lien && estRefTremie(etat.lien.ouv));
   ecranMesure({
     aide: premier
-      ? 'Mur 1 (en rouge sur le plan) : combien d\'ouvertures y a-t-il EN PLUS de la porte d\'entrée ? (autres portes, fenêtres, ouvertures sans porte ni fenêtre)'
+      ? 'Mur 1 (en rouge sur le plan) : combien d\'ouvertures y a-t-il EN PLUS de l\'ouverture d\'entrée ? (autres portes, fenêtres, ouvertures sans porte ni fenêtre)'
       : `Mur ${i + 1} (en rouge sur le plan) : combien d'ouvertures y a-t-il sur ce mur ? (portes, fenêtres, ouvertures sans porte ni fenêtre)`,
     dessin: () => planSVG(etat, { murActif: i }),
     corps: `${cartesVoisines(i)}<div class="stepper">
@@ -1026,7 +1026,7 @@ function etapeHauteurOuv(o, base, dessin, aide, mur) {
     $('#gConst').hidden = variable();
     $('#gVar').hidden = !variable();
     if (variable()) { const v = o.points.filter((p) => p.h > 0).map((p) => p.h); if (v.length) o.hauteur = Math.max(...v); sauver(); }
-    $('#mini').innerHTML = planSVG(etat, mur != null ? { murActif: mur } : {});
+    $('#mini').innerHTML = planSVG(etat, mur != null ? { murActif: mur, zoom: true } : {});
     $('#dessin').innerHTML = dessin();
   };
   const lignes = () => {
@@ -1776,7 +1776,7 @@ function indexEtape(cible) {
   if (cible.type === 'tremies') return trouve('Trémies');
   if (cible.type === 'hauteur') return trouve(`Mur ${cible.i + 1} · hauteur`);
   if (cible.type === 'epaisseur') return trouve(`Mur ${cible.i + 1} · épaisseur`);
-  if (cible.type === 'entree') return trouve(etat.lien && estRefTremie(etat.lien.ouv) ? 'Départ depuis la trémie' : 'Position de la porte');
+  if (cible.type === 'entree') return trouve(etat.lien && estRefTremie(etat.lien.ouv) ? 'Départ depuis la trémie' : 'Position de l\'ouverture d\'entrée');
   const o = cible.o;
   const liste = etat.ouvertures.filter((x) => x.mur === o.mur);
   return trouve(`Mur ${o.mur + 1} · ${o.type ? LIBELLE[o.type] : 'Ouverture'} ${liste.indexOf(o) + 1}/${liste.length} · type`);
@@ -2152,7 +2152,7 @@ function etapePlanFinal() {
   const a = analyser(etat.piece.murs, true);
   const esc = (t) => String(t).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
   $('#bilan').innerHTML = `<p class="resume">Surface : <b>${fmt(a.aire / 10000)} m²</b> · ${etat.piece.murs.length} murs<br>
-    Ouvertures (en plus de la porte d'entrée) : <b>${nb('porte')}</b> porte(s), <b>${nb('fenetre')}</b> fenêtre(s), <b>${nb('ouverture')}</b> ouverture(s) libre(s)<br>
+    Ouvertures (en plus de l'ouverture d'entrée) : <b>${nb('porte')}</b> porte(s), <b>${nb('fenetre')}</b> fenêtre(s), <b>${nb('ouverture')}</b> ouverture(s) libre(s)<br>
     ${legende(etat).map(esc).join('<br>')}</p>`;
 }
 
