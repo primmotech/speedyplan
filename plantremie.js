@@ -202,3 +202,38 @@ export function planDepartSVG(tr, lien) {
   svg += `<circle cx="${r(v.x)}" cy="${r(v.y)}" r="${r(police * 0.55)}" fill="${VIOLET}" stroke="#fff" stroke-width="${r(trait)}"/>`;
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${r(minX)} ${r(minY)} ${r(W)} ${r(H)}" role="img" aria-label="Coin de départ et trémie, vus de dessus">${svg}</svg>`;
 }
+
+/**
+ * L'escalier tout seul (vue de dessus), dans le sens de la montée : le départ en bas du dessin, l'arrivée à l'étage en flèche.
+ * g : résultat de geometrieSeule ; opt.focus : indice (dans g.pieces) de l'élément en rouge.
+ */
+export function planEscalierSeulSVG(g, opt = {}) {
+  if (!g) return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 120"><text x="150" y="64" fill="#8b9bab" font-size="13" text-anchor="middle" font-family="system-ui,sans-serif">Pas encore d\'escalier à dessiner</text></svg>';
+  const pts = g.pieces.flatMap((p) => p.poly);
+  const x0 = Math.min(...pts.map((p) => p.x)), x1 = Math.max(...pts.map((p) => p.x)), y0 = Math.min(...pts.map((p) => p.y)), y1 = Math.max(...pts.map((p) => p.y));
+  const w0 = x1 - x0, h0 = y1 - y0;
+  const taille = Math.max(w0, h0, 120), police = taille / 16, trait = taille / 200;
+  // l'emprise du dessin comprend aussi les mots « départ » et « étage » et la flèche d'arrivée
+  const dep0 = g.pieces[0].debut, dd = g.pieces[0].d, th = g.haut;
+  const extra = [{ x: dep0.x - dd.x * police * 2.4, y: dep0.y - dd.y * police * 2.4 }, { x: th.centre.x + th.direction.x * police * 4, y: th.centre.y + th.direction.y * police * 4 }];
+  let minX = Math.min(x0, ...extra.map((p) => p.x)) - police * 2, maxX = Math.max(x1, ...extra.map((p) => p.x)) + police * 2;
+  let minY = Math.min(y0, ...extra.map((p) => p.y)) - police, maxY = Math.max(y1, ...extra.map((p) => p.y)) + police * 2.5;
+  const Pt = (p) => `${r(p.x)},${r(p.y)}`;
+  let svg = '';
+  g.pieces.forEach((p, i) => {
+    const f = opt.focus === i;
+    const col = p.type === 'volee' ? 'rgba(155,209,107,.22)' : 'rgba(240,180,41,.25)';
+    svg += `<polygon points="${p.poly.map(Pt).join(' ')}" fill="${f ? 'rgba(255,77,77,.28)' : col}" stroke="${f ? ROUGE : '#9bd16b'}" stroke-width="${r(trait * (f ? 2.6 : 1.4))}" stroke-linejoin="round"/>`;
+  });
+  for (const m of g.marches) svg += `<polygon points="${m.poly.map(Pt).join(' ')}" fill="none" stroke="#9bd16b" stroke-width="${r(trait * 0.8)}" stroke-opacity=".8"/>`;
+  // départ (en bas) et arrivée (flèche vers l'étage)
+  const dep = g.pieces[0].debut, d0 = g.pieces[0].d;
+  svg += `<text x="${r(dep.x - d0.x * police * 1.6)}" y="${r(dep.y - d0.y * police * 1.6 + police * 0.3)}" fill="#8b9bab" font-size="${r(police * 0.85)}" text-anchor="middle" ${FONT}>départ</text>`;
+  const t = g.haut, d = t.direction, pn = { x: -d.y, y: d.x }, h = police * 0.8;
+  const fin = { x: t.centre.x + d.x * police * 2.2, y: t.centre.y + d.y * police * 2.2 };
+  svg += `<line x1="${r(t.centre.x)}" y1="${r(t.centre.y)}" x2="${r(fin.x - d.x * h * 0.5)}" y2="${r(fin.y - d.y * h * 0.5)}" stroke="#9bd16b" stroke-width="${r(trait * 2.2)}"/>`;
+  svg += `<polygon points="${Pt(fin)} ${Pt({ x: fin.x - d.x * h + pn.x * h * 0.6, y: fin.y - d.y * h + pn.y * h * 0.6 })} ${Pt({ x: fin.x - d.x * h - pn.x * h * 0.6, y: fin.y - d.y * h - pn.y * h * 0.6 })}" fill="#9bd16b"/>`;
+  svg += `<text x="${r(fin.x + d.x * police * 1.4)}" y="${r(fin.y + d.y * police * 1.4 + police * 0.3)}" fill="#9bd16b" font-size="${r(police * 0.85)}" font-weight="700" text-anchor="middle" ${FONT}>étage</text>`;
+  svg += `<text x="${r((minX + maxX) / 2)}" y="${r(maxY - police * 0.4)}" fill="#e6edf3" font-size="${r(police * 0.9)}" font-weight="700" text-anchor="middle" ${FONT}>${fmt(w0)} × ${fmt(h0)} cm hors tout</text>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${r(minX)} ${r(minY)} ${r(maxX - minX)} ${r(maxY - minY)}">${svg}</svg>`;
+}

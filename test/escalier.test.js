@@ -213,3 +213,13 @@ test('emprise : un escalier à deux tournants plus long que la trémie dépasse,
   const em2 = emprise(room, tr, tr.escalier);
   assert.ok(em2.debord.debut < 1 && em2.debord.fin < 6, JSON.stringify(em2.debord)); // 79 + 140 + 79 = 298 pour 293 : 5 cm de trop seulement
 });
+
+test('l\'escalier seul : dessiné dans le sens de la montée, première volée vers le haut', async () => {
+  const { geometrieSeule } = await import('../escalier.js');
+  const esc = { present: true, largeur: 79, cote: 0, decalage: 0, jonctions: [{ type: 'balance', angle: 90, sens: 'droite', profondeur: null }, { type: 'balance', angle: 90, sens: 'droite', profondeur: null }], volees: [{ marches: 1, longueur: 20 }, { marches: 7, longueur: 140 }, { marches: 0, longueur: null }] };
+  const g = geometrieSeule(esc, 266);
+  assert.ok(g && g.pieces.length === 5);
+  const p0 = g.pieces[0];
+  assert.ok(Math.abs(p0.d.x) < 1e-6 && Math.abs(p0.d.y + 1) < 1e-6, JSON.stringify(p0.d)); // la première volée monte
+  for (const p of g.pieces) for (const q of p.poly) assert.ok(Number.isFinite(q.x + q.y));
+});

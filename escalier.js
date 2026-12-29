@@ -74,7 +74,6 @@ export function geometrieEscalier(room, tr, esc, H) {
   if (!esc || !esc.present || esc.cote == null) return null;
   const poly = polygoneTremie(room, tr);
   if (!poly || esc.cote >= poly.length) return null;
-  const { W, volees, jonctions } = valeursEscalier(esc);
   const n = poly.length;
   const a = poly[esc.cote], b = poly[(esc.cote + 1) % n];
   const L = Math.hypot(b.x - a.x, b.y - a.y) || 1;
@@ -83,8 +82,14 @@ export function geometrieEscalier(room, tr, esc, H) {
   let nOut = { x: u.y, y: -u.x };
   if ((((a.x + b.x) / 2) - c.x) * nOut.x + (((a.y + b.y) / 2) - c.y) * nOut.y < 0) nOut = { x: -nOut.x, y: -nOut.y };
   const milieu = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-  let pos = plus(milieu, u, esc.decalage || 0); // centre du bord haut de la dernière volée
-  let d = nOut;
+  const milieuTop = plus(milieu, u, esc.decalage || 0);
+  return coeur(esc, H, milieuTop, nOut);
+}
+
+/** Construit l'escalier du haut vers le bas : pos = centre du bord haut de la dernière volée, d = sens de la montée à cet endroit. */
+function coeur(esc, H, pos0, d0) {
+  const { W, volees, jonctions } = valeursEscalier(esc);
+  let pos = pos0, d = d0;
   const pieces = [];
   const perp = (v) => ({ x: -v.y, y: v.x });
   const nv = volees.length;
@@ -136,7 +141,26 @@ export function geometrieEscalier(room, tr, esc, H) {
       k0 += 3;
     }
   }
-  return { pieces: pieces.map((p) => ({ type: p.type, poly: p.poly, indice: p.indice })), marches, hauteur: H, contremarche: r2(contremarche), nbMarches: total, largeur: W, haut: { centre: plus(milieu, u, esc.decalage || 0), direction: nOut } };
+  return { pieces: pieces.map((p) => ({ type: p.type, poly: p.poly, indice: p.indice, d: p.d, debut: p.debut, fin: p.fin })), marches, hauteur: H, contremarche: r2(contremarche), nbMarches: total, largeur: W, haut: { centre: pos0, direction: d0 } };
+}
+
+/**
+ * L'escalier tout seul, hors de la pièce, dans le sens de la montée : le bas en bas du dessin, la première volée montant vers le haut de l'écran.
+ * Même forme que geometrieEscalier (repère : y vers le bas, origine au centre du début de la première volée).
+ */
+export function geometrieSeule(esc, H) {
+  if (!esc || !esc.present) return null;
+  const g = coeur(esc, H, { x: 0, y: 0 }, { x: 0, y: -1 });
+  const d0 = g.pieces[0].d, o = g.pieces[0].debut;
+  // rotation qui amène la direction de la première volée vers le haut de l'écran
+  const a = Math.atan2(-1, 0) - Math.atan2(d0.y, d0.x), ca = Math.cos(a), sa = Math.sin(a);
+  const R = (p) => ({ x: ca * (p.x - o.x) - sa * (p.y - o.y), y: sa * (p.x - o.x) + ca * (p.y - o.y) });
+  return {
+    ...g,
+    pieces: g.pieces.map((p) => ({ ...p, d: p.d ? { x: ca * p.d.x - sa * p.d.y, y: sa * p.d.x + ca * p.d.y } : undefined, poly: p.poly.map(R), debut: p.debut ? R(p.debut) : undefined, fin: p.fin ? R(p.fin) : undefined })),
+    marches: g.marches.map((m) => ({ ...m, poly: m.poly.map(R), riser: m.riser ? m.riser.map(R) : null })),
+    haut: { centre: R(g.haut.centre), direction: { x: ca * g.haut.direction.x - sa * g.haut.direction.y, y: sa * g.haut.direction.x + ca * g.haut.direction.y } },
+  };
 }
 
 /** Résumé en une ligne (pour les listes). */
@@ -171,4 +195,35 @@ export function emprise(room, tr, esc) {
   const tu = ext(poly, U), tv = ext(poly, V);
   const debord = { debut: Math.max(0, tu[0] - eu[0]), fin: Math.max(0, eu[1] - tu[1]), fond: Math.max(0, tv[0] - ev[0]) };
   return { u: eu, v: ev, tr: { u: tu, v: tv }, debord, entre: debord.debut < 1 && debord.fin < 1 && debord.fond < 1 };
+}
+
+/** Volées dont la longueur n'est pas mesurée (ou seulement estimée) : on peut la déduire de la trémie. */
+export const voleesLibres = (esc) => esc.volees.map((v, k) => (v.marches > 0 && (!(v.longueur > 0) || v.estime) ? k : -1)).filter((k) => k >= 0);
+
+/**
+ * Règle la longueur des volées non mesurées pour que l'escalier tienne exactement dans la trémie (même giron pour toutes),
+ * puis le centre le long du côté d'arrivée. Modifie esc. Renvoie { change, giron, entre } ou { change: false }.
+ */
+export function ajusterALaTremie(room, tr, esc) {
+  const libres = voleesLibres(esc);
+  if (!libres.length || esc.cote == null) return { change: false };
+  const avec = (g) => {
+    const e = JSON.parse(JSON.stringify(esc));
+    for (const k of libres) { e.volees[k].longueur = Math.round(e.volees[k].marches * g * 10) / 10; e.volees[k].estime = true; }
+    return e;
+  };
+  const larg = (g) => { const em = emprise(room, tr, avec(g)); return em ? em.u[1] - em.u[0] : null; };
+  const em0 = emprise(room, tr, avec(25));
+  if (!em0) return { change: false };
+  const cible = em0.tr.u[1] - em0.tr.u[0];
+  const lo = 12, hi = 40, wlo = larg(lo), whi = larg(hi);
+  if (wlo == null || whi == null || Math.abs(whi - wlo) < 0.5) return { change: false }; // la longueur de ces volées ne joue pas sur ce côté
+  let g;
+  if (wlo >= cible) g = lo; else if (whi <= cible) g = hi;
+  else { let a = lo, b = hi; for (let i = 0; i < 40; i++) { const m = (a + b) / 2; if (larg(m) < cible) a = m; else b = m; } g = (a + b) / 2; }
+  g = Math.round(g * 10) / 10;
+  for (const k of libres) { esc.volees[k].longueur = Math.round(esc.volees[k].marches * g * 10) / 10; esc.volees[k].estime = true; }
+  const em = emprise(room, tr, esc);
+  esc.decalage = Math.round(((esc.decalage || 0) + (em.tr.u[0] + em.tr.u[1]) / 2 - (em.u[0] + em.u[1]) / 2) * 10) / 10;
+  return { change: true, giron: g, entre: emprise(room, tr, esc).entre };
 }
