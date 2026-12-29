@@ -1,5 +1,5 @@
 // Service worker : l'application fonctionne hors ligne (chantier sans réseau).
-const VERSION = 'speedyplan-v12';
+const VERSION = 'speedyplan-v13';
 const FICHIERS = ['./', 'index.html', 'style.css', 'app.js', 'geometry.js', 'plan.js', 'dessins.js', 'vue3d.js', 'assemblage.js', 'tremie.js', 'plantremie.js', 'manifest.webmanifest', 'icon.svg'];
 
 self.addEventListener('install', (e) => {
@@ -15,7 +15,7 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return;
   e.respondWith(
-    fetch(e.request)
+    fetch(e.request, { cache: 'no-cache' })
       .then((r) => {
         const copie = r.clone();
         caches.open(VERSION).then((c) => c.put(e.request, copie));
