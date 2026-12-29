@@ -144,7 +144,7 @@ export function construire(etat) {
   const cx = P.reduce((s, p) => s + p.x, 0) / n, cy = P.reduce((s, p) => s + p.y, 0) / n;
   hmax = hmax || HBASE;
   const rayon = Math.max(...E.map((p) => Math.hypot(p.x - cx, p.y - cy)), hmax / 2);
-  return { faces, sortant, centre: { x: cx, y: -cy, z: hmax / 2 }, rayon: Math.hypot(rayon, hmax / 2), hmax };
+  return { faces, sortant, E, centre: { x: cx, y: -cy, z: hmax / 2 }, rayon: Math.hypot(rayon, hmax / 2), hmax };
 }
 
 /** Toutes les pièces assemblées (celles qui sont fermées et placées). null s'il n'y en a aucune. */
@@ -187,6 +187,16 @@ export function construireTout(etat) {
       const nf = { ...f, mur: f.mur < 0 ? -1 : f.mur + dec, pts: f.pts.map(T), niv: et[j] };
       if (f.kind === 'floor') { nf.z = dz; nf.trous = trous.map((g) => g.map((p) => T({ x: p.x, y: -p.y, z: 0 }))); }
       faces.push(nf);
+    }
+    // Épaisseur du plancher sous une pièce d'étage : comble l'espace entre les murs du dessous et ceux du dessus.
+    if (s.lien && estRefTremie(s.lien.ouv) && sl[s.lien.de] && m.E) {
+      const t0 = (sl[s.lien.de].tremies || [])[indexTremie(s.lien.ouv)] || {};
+      const ep0 = Number(t0.plancher) || 25;
+      const E = m.E, nE = E.length;
+      if (t0.sens !== 'sol') for (let i = 0; i < nE; i++) {
+        const a = E[i], b = E[(i + 1) % nE];
+        faces.push({ mur: i + dec, kind: 'outer', niv: et[j], pts: [T({ x: a.x, y: -a.y, z: -ep0 }), T({ x: b.x, y: -b.y, z: -ep0 }), T({ x: b.x, y: -b.y, z: 0 }), T({ x: a.x, y: -a.y, z: 0 })] });
+      }
     }
     // Escaliers des trémies de cette pièce : marches (dessus) et contremarches.
     (s.tremies || []).forEach((t, k) => {
@@ -259,9 +269,11 @@ export function projeter(m, w, h, cam, devant = false) {
       const c = COULEURS[f.kind];
       fill = `rgb(${Math.round(c[0] * k)},${Math.round(c[1] * k)},${Math.round(c[2] * k)})`;
     }
-    res.push({ P, d, fill, kind: f.kind, T: (f.trous || []).map((g) => g.map(proj)) });
+    res.push({ P, d, niv: f.niv || 0, fill, kind: f.kind, T: (f.trous || []).map((g) => g.map(proj)) });
   }
-  return res.sort((a, b) => b.d - a.d);
+  // Niveaux superposés : vu d'en haut, le niveau du bas se dessine d'abord, puis celui du dessus (et inversement vu d'en dessous).
+  const sens = cam.el >= 0 ? 1 : -1;
+  return res.sort((a, b) => (a.niv - b.niv) * sens || b.d - a.d);
 }
 
 export function dessiner(ctx, w, h, m, cam, devant = false) {
