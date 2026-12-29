@@ -2,8 +2,8 @@
 // Fonctions pures (testables avec Node) + dessin SVG du plan d'ensemble.
 import { analyser } from './geometry.js';
 import { contourExterieur, listeOuvertures } from './plan.js';
-import { geometrieEscalier, hauteurAFranchir } from './escalier.js';
-import { origineTremie, geomEtage, polygoneTremie, polygoneTremieEtage, refTremie, estRefTremie, indexTremie } from './tremie.js';
+import { geometrieEscalier, hauteurAFranchir, hauteurMax } from './escalier.js';
+import { ptsPiece, origineTremie, geomEtage, polygoneTremie, polygoneTremieEtage, refTremie, estRefTremie, indexTremie } from './tremie.js';
 
 const D2R = Math.PI / 180;
 const r2 = (n) => Math.round(n * 100) / 100;
@@ -422,6 +422,108 @@ export function reajusterEtage(sl, niveau, tol = TOLERANCE_REALIGNEMENT) {
   return rap;
 }
 
+/**
+ * Aligne les murs de façade d'un étage sur ceux du niveau voisin (vers le niveau de départ) :
+ * 1) on glisse tout l'étage (changement des distances à la trémie) pour que ses façades coïncident avec celles du dessous ;
+ * 2) on déplace ensuite les murs de façade restants de l'étage (distances intérieures) ;
+ * 3) on remonte les murs du dessous à la hauteur sous plafond maximale de leur pièce pour qu'ils touchent l'étage.
+ * Écarts de moins de tol cm. Modifie sl. Renvoie un rapport.
+ */
+export function alignerSurDessous(sl, niveau, tol = TOLERANCE_REALIGNEMENT) {
+  const rap = { deplacees: [], murs: [], hauteurs: [], impossibles: [], proches: [], conflits: 0 };
+  const et = etagesSalles(sl);
+  const ref = niveau > 0 ? niveau - 1 : niveau + 1;
+  const hauts = sl.map((_, j) => j).filter((j) => et[j] === niveau);
+  const bas = sl.map((_, j) => j).filter((j) => et[j] === ref);
+  if (!hauts.length || !bas.length) return rap;
+  const racine = (j) => { let k = j, g = 0; while (sl[k].lien && !estRefTremie(sl[k].lien.ouv) && sl[sl[k].lien.de] && g++ < 50) k = sl[k].lien.de; return k; };
+  const paires = () => {
+    const ps = poses(sl), polys = polygones(sl, ps), res = [];
+    for (const j of hauts) {
+      if (!ps[j] || !sl[j].piece.ferme) continue;
+      for (let wj = 0; wj < sl[j].piece.murs.length; wj++) {
+        if (!estFacade(sl, ps, polys, et, j, wj)) continue;
+        const B = murGlobal(sl[j], ps[j], wj, 'ext');
+        for (const i of bas) {
+          if (!ps[i] || !sl[i].piece.ferme) continue;
+          for (let wi = 0; wi < sl[i].piece.murs.length; wi++) {
+            if (!estFacade(sl, ps, polys, et, i, wi)) continue;
+            const A = murGlobal(sl[i], ps[i], wi, 'ext');
+            if (A.u.x * B.u.x + A.u.y * B.u.y < 0.999) continue;
+            const d = ((B.p.x + B.q.x) / 2 - A.p.x) * A.n.x + ((B.p.y + B.q.y) / 2 - A.p.y) * A.n.y;
+            if (Math.abs(d) > PORTEE_ALIGNEMENT) continue;
+            const pb = [B.p, B.q].map((t) => (t.x - A.p.x) * A.u.x + (t.y - A.p.y) * A.u.y).sort((x, y) => x - y);
+            if (Math.min(A.len, pb[1]) - Math.max(0, pb[0]) < 10) continue; // ils ne se recouvrent pas
+            res.push({ j, wj, i, wi, d, n: A.n, nB: B.n });
+          }
+        }
+      }
+    }
+    return { ps, paires: res };
+  };
+  // 1) on glisse l'étage (chaque groupe de pièces relié au dessous par une trémie)
+  const { ps: ps0, paires: P0 } = paires();
+  const groupes = new Map();
+  for (const p of P0) { const g = racine(p.j); if (!groupes.has(g)) groupes.set(g, []); groupes.get(g).push(p); }
+  for (const [g, liste] of groupes) {
+    const Y = sl[g];
+    if (!Y.lien || !estRefTremie(Y.lien.ouv) || !ps0[g]) continue;
+    const axes = new Map();
+    for (const p of liste) {
+      let ax = p.n; if (ax.x < -1e-6 || (Math.abs(ax.x) < 1e-6 && ax.y < 0)) ax = { x: -ax.x, y: -ax.y };
+      const cle = `${r2(ax.x)}:${r2(ax.y)}`;
+      if (!axes.has(cle)) axes.set(cle, { ax, vals: [], ancre: false });
+      const a = axes.get(cle);
+      if (Math.abs(p.d) <= 0.05) a.ancre = true;
+      else if (Math.abs(p.d) <= tol) a.vals.push(-p.d * (p.n.x * ax.x + p.n.y * ax.y));
+    }
+    let gx = 0, gy = 0;
+    for (const a of axes.values()) {
+      if (!a.vals.length || a.ancre) continue;
+      if (Math.max(...a.vals) - Math.min(...a.vals) > 0.6) { rap.conflits++; continue; }
+      const m = a.vals.reduce((x, y) => x + y, 0) / a.vals.length;
+      gx += m * a.ax.x; gy += m * a.ax.y;
+    }
+    if (Math.abs(gx) < 0.05 && Math.abs(gy) < 0.05) continue;
+    const R = ps0[g];
+    const loc = { x: R.c * gx + R.s * gy, y: -R.s * gx + R.c * gy }; // vecteur dans le repère de la pièce
+    const ge = geomEtage(Y, Y.lien);
+    if (!ge) continue;
+    const P = ptsPiece(Y), n = P.length;
+    const lu = Math.hypot(P[0].x - P[n - 1].x, P[0].y - P[n - 1].y) || 1;
+    const nl = { x: -(P[0].y - P[n - 1].y) / lu, y: (P[0].x - P[n - 1].x) / lu };
+    const v = { x: ge.v.x - loc.x, y: ge.v.y - loc.y };
+    Y.lien.d1 = r2(v.y); Y.lien.d2 = r2(nl.x * v.x + nl.y * v.y);
+    rap.deplacees.push({ piece: g, x: r2(gx), y: r2(gy) });
+  }
+  // 2) murs de façade restants
+  const vus = new Set();
+  for (let tour = 0; tour < 20; tour++) {
+    const { paires: Q } = paires();
+    const m = Q.find((p) => Math.abs(p.d) > 0.05 && Math.abs(p.d) <= tol && !vus.has(`${p.j}:${p.wj}`));
+    if (!m) break;
+    vus.add(`${m.j}:${m.wj}`);
+    if (deplacerMur(sl[m.j], m.wj, -m.d)) rap.murs.push({ piece: m.j, mur: m.wj, delta: r2(-m.d) });
+    else rap.impossibles.push({ pieceB: m.j, murB: m.wj, d: r2(m.d) });
+  }
+  // 3) hauteurs des murs du dessous
+  const { paires: Q2 } = paires();
+  const faits = new Set();
+  for (const p of Q2) {
+    if (Math.abs(p.d) > 0.5) { if (Math.abs(p.d) > tol) rap.proches.push({ pieceA: p.i, murA: p.wi, pieceB: p.j, murB: p.wj, d: r2(p.d) }); continue; }
+    const cle = `${p.i}:${p.wi}`;
+    if (faits.has(cle)) continue;
+    faits.add(cle);
+    const X = sl[p.i], hm = hauteurMax(X), h = X.hauteurs && X.hauteurs[p.wi];
+    const actuelle = h && h.constante !== false && h.valeur > 0 ? h.valeur : null;
+    if (actuelle != null && actuelle >= hm - 0.5) continue;
+    if (!X.hauteurs) X.hauteurs = {};
+    X.hauteurs[p.wi] = { constante: true, valeur: hm, points: [] };
+    rap.hauteurs.push({ piece: p.i, mur: p.wi, de: actuelle, a: hm });
+  }
+  return rap;
+}
+
 /** Ouvertures qu'on peut choisir pour relier une nouvelle pièce : portes et ouvertures libres, pas déjà reliées, pas une porte d'entrée. */
 export function ouvertureLibres(sl, communes = []) {
   const prises = new Set(sl.filter((s) => s.lien).map((s) => `${s.lien.de}:${s.lien.ouv}`));
@@ -566,6 +668,14 @@ export function planEnsembleSVG(etat, opt = {}) {
   const et = etagesSalles(sl);
   const tous = [];
   let svg = '';
+  const niveauRef = opt.niveau == null ? null : (opt.niveau > 0 ? opt.niveau - 1 : opt.niveau + 1);
+  const fantomes = niveauRef == null || niveauRef === opt.niveau ? [] : sl.map((s, j) => {
+    if (!poly[j] || et[j] !== niveauRef || !et.includes(niveauRef)) return null;
+    const n = s.piece.murs.length;
+    const loc = analyser(s.piece.murs, true).pts.slice(0, n);
+    return contourExterieur(loc, (i) => epMur(s, i)).map((p) => appliquer(ps[j], p));
+  }).filter(Boolean);
+  fantomes.forEach((f) => tous.push(...f));
   const exts = sl.map((s, j) => {
     if (!poly[j] || (opt.niveau != null && et[j] !== opt.niveau)) return null;
     const ep = (i) => epMur(s, i);
@@ -584,6 +694,7 @@ export function planEnsembleSVG(etat, opt = {}) {
   const W = Math.max(...xs) + marge - minX, H = Math.max(...ys) + marge - minY;
   const P = (p) => `${r2(p.x)},${r2(p.y)}`;
 
+  fantomes.forEach((f) => { svg += `<polygon points="${f.map(P).join(' ')}" fill="none" stroke="#8b98a5" stroke-opacity=".7" stroke-width="${r2(trait * 1.4)}" stroke-dasharray="${r2(trait * 5)} ${r2(trait * 4)}" pointer-events="none"/>`; });
   sl.forEach((s, j) => {
     if (!exts[j]) return;
     const mal = bad.has(j);
@@ -672,14 +783,14 @@ export function planEnsembleSVG(etat, opt = {}) {
       svg += `<line x1="${r2(a.x - d.x * h * 1.2)}" y1="${r2(a.y - d.y * h * 1.2)}" x2="${r2(f.x)}" y2="${r2(f.y)}" stroke="#9bd16b" stroke-width="${r2(trait * 2.2)}" pointer-events="none"/><polygon points="${P(f)} ${P({ x: f.x - d.x * h + nn.x * h * 0.6, y: f.y - d.y * h + nn.y * h * 0.6 })} ${P({ x: f.x - d.x * h - nn.x * h * 0.6, y: f.y - d.y * h - nn.y * h * 0.6 })}" fill="#9bd16b" pointer-events="none"/>`;
     };
     (s.tremies || []).forEach((t, k) => {
-      escalier(s, j, t);
+      if (t.sens !== 'sol') escalier(s, j, t);
       const pl = polygoneTremie(s, t);
       const lib = libres.find((x) => x.salle === j && x.ref === refTremie(k));
       dessiner(pl, t.sens === 'sol' ? '▼ trémie' : '▲ trémie', refTremie(k), opt.selection && lib && lib.libre);
     });
     if (s.lien && estRefTremie(s.lien.ouv) && sl[s.lien.de]) {
       const t = (sl[s.lien.de].tremies || [])[indexTremie(s.lien.ouv)];
-      if (t) escalier(sl[s.lien.de], s.lien.de, t);
+      if (t && t.sens === 'sol') escalier(sl[s.lien.de], s.lien.de, t);
       if (t) dessiner(polygoneTremieEtage(s, s.lien, t), t.sens === 'sol' ? '▲ trémie' : '▼ trémie', null, false);
     }
   });

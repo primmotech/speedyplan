@@ -6,7 +6,7 @@ import { construireTout, dessiner } from './vue3d.js';
 import { nouvelleTremie, origineTremie, refTremie, estRefTremie, indexTremie, polygoneTremieEtage } from './tremie.js';
 import { nouvelEscalier, ajusterJonctions, valeursEscalier, geometrieEscalier, hauteurAFranchir } from './escalier.js';
 import { planTremieSVG, planDepartSVG } from './plantremie.js';
-import { salles, poses, etagesSalles, ecartCommune, ouverturesVoisines, miroirOuverture, communesProbables, reajusterEtage, TOLERANCE_REALIGNEMENT, nomSalle, ouvertureDe, rotationDeg, aligner, chevauchements, corriger, ouvertureLibres, entreeDepuis, texteDecalage, planEnsembleSVG } from './assemblage.js';
+import { salles, poses, etagesSalles, ecartCommune, ouverturesVoisines, miroirOuverture, communesProbables, reajusterEtage, alignerSurDessous, TOLERANCE_REALIGNEMENT, nomSalle, ouvertureDe, rotationDeg, aligner, chevauchements, corriger, ouvertureLibres, entreeDepuis, texteDecalage, planEnsembleSVG } from './assemblage.js';
 import { porteFace, murEpaisseur, porteOuverture, boussole, ouvFace, seuilPassage, murFace, ouvertureHaut, murVide, murOuvertures, pictogramme } from './dessins.js';
 
 const CLE = 'speedyplan.v2';
@@ -1619,6 +1619,7 @@ let alignFait = false, alignInfo = '', alignAlertes = [];
 let ajoutPiece = false; // l'écran « Pièces » est en train de faire choisir l'ouverture
 let ouvChoisie = null; // "pièce:ouverture"
 let pieceChoisie = null; // pièce touchée sur le plan, à modifier
+let modeRealign = 'etage';
 let rapportRealign = ''; // compte rendu du dernier réalignement de l'étage
 let avantRealign = null; // fiche avant le réalignement (pour l'annuler)
 let infoCommunes = ''; // ouvertures communes reconnues automatiquement
@@ -1798,6 +1799,7 @@ function realigner(niveau, maj, tol = TOLERANCE_REALIGNEMENT) {
   const sl = salles(etat);
   const frais = !avantRealign;
   if (frais) avantRealign = JSON.stringify(etat);
+  modeRealign = 'etage';
   const rap = reajusterEtage(sl, niveau, tol);
   const L = [];
   for (const d of rap.deplacees) L.push(`« ${esc(nomP(d.piece))} » déplacée de ${texteDecalage({ along: d.along, normal: d.normal })} pour aligner sa façade.`);
@@ -1809,6 +1811,29 @@ function realigner(niveau, maj, tol = TOLERANCE_REALIGNEMENT) {
   const rien = !rap.deplacees.length && !rap.murs.length;
   if (rien && frais) avantRealign = null;
   rapportRealign = `<div class="carte"><p class="resume"><b>${rien ? `Rien à réaligner : les murs en prolongement le sont déjà (écarts de moins de ${fmt(tol)} cm).` : `Étage réaligné (écarts de moins de ${fmt(tol)} cm).`}</b>${L.length ? '<br>' + L.join('<br>') : ''}</p>${plusLarge ? '<div class="lignes" style="margin-top:8px"><button id="bRealign10" type="button">Réaligner aussi jusqu\'à 10 cm</button></div>' : ''}${avantRealign ? '<div class="lignes" style="margin-top:8px"><button id="bRealignAnnule" type="button" class="sec">Annuler le réalignement</button></div>' : ''}</div>`;
+  sauver();
+  alignFait = true; alignInfo = ''; alignAlertes = [];
+  maj();
+}
+
+/** Aligne les façades de l'étage sur celles du dessous, et remonte les murs du dessous pour qu'ils collent. */
+function realignerDessous(niveau, maj, tol = TOLERANCE_REALIGNEMENT) {
+  const sl = salles(etat);
+  const frais = !avantRealign;
+  if (frais) avantRealign = JSON.stringify(etat);
+  modeRealign = 'dessous';
+  const rap = alignerSurDessous(sl, niveau, tol);
+  const L = [];
+  for (const d of rap.deplacees) L.push(`L'étage (à partir de « ${esc(nomP(d.piece))} ») est déplacé de ${fmt(Math.hypot(d.x, d.y))} cm pour que ses façades coïncident avec celles du dessous.`);
+  for (const m of rap.murs) L.push(`Façade : mur ${m.mur + 1} de « ${esc(nomP(m.piece))} » déplacé de ${fmt(Math.abs(m.delta))} cm ${m.delta > 0 ? 'vers l\'extérieur' : 'vers l\'intérieur'}.`);
+  for (const h of rap.hauteurs) L.push(`Mur ${h.mur + 1} de « ${esc(nomP(h.piece))} » (dessous) : hauteur ${h.de != null ? `${fmt(h.de)} cm → ` : 'variable → '}${fmt(h.a)} cm pour toucher l'étage.`);
+  for (const i of rap.impossibles) L.push(`Non réglé : mur ${i.murB + 1} de « ${esc(nomP(i.pieceB))} » (${fmt(Math.abs(i.d))} cm) : c'est le mur de départ, qu'on ne touche pas.`);
+  for (const p of rap.proches) L.push(`Presque aligné, mais écarté de ${fmt(Math.abs(p.d))} cm (plus que ${fmt(tol)} cm) : mur ${p.murA + 1} de « ${esc(nomP(p.pieceA))} » et mur ${p.murB + 1} de « ${esc(nomP(p.pieceB))} ».`);
+  if (rap.conflits) L.push('Certaines façades demandent des déplacements contraires : vérifiez vos mesures.');
+  const plusLarge = rap.proches.some((p) => Math.abs(p.d) <= 10) && tol < 10;
+  const rien = !rap.deplacees.length && !rap.murs.length && !rap.hauteurs.length;
+  if (rien && frais) avantRealign = null;
+  rapportRealign = `<div class="carte"><p class="resume"><b>${rien ? `Rien à ajuster : les façades coïncident déjà avec celles du dessous (écarts de moins de ${fmt(tol)} cm).` : 'Façades alignées sur le niveau du dessous.'}</b>${L.length ? '<br>' + L.join('<br>') : ''}</p>${plusLarge ? '<div class="lignes" style="margin-top:8px"><button id="bRealign10" type="button">Aligner aussi jusqu\'à 10 cm</button></div>' : ''}${avantRealign ? '<div class="lignes" style="margin-top:8px"><button id="bRealignAnnule" type="button" class="sec">Annuler l\'alignement</button></div>' : ''}</div>`;
   sauver();
   alignFait = true; alignInfo = ''; alignAlertes = [];
   maj();
@@ -1878,6 +1903,7 @@ function etapePieces() {
       <p class="resume centre">${sl.length} pièce${sl.length > 1 ? 's' : ''} mesurée${sl.length > 1 ? 's' : ''}${nonPlacees ? ' (certaines ne sont pas placées)' : ''}</p>
       ${carteSelection(sl)}
       ${nbNiveau > 1 && pieceChoisie == null ? '<div class="lignes" style="margin-bottom:12px"><button id="bRealign" type="button" class="sec">Réaligner les murs de l\'étage</button></div>' : ''}
+      ${pieceChoisie == null && niveaux.includes(niveauVu > 0 ? niveauVu - 1 : niveauVu + 1) && niveauVu !== 0 ? `<div class="lignes" style="margin-bottom:12px"><button id="bDessous" type="button" class="sec">Aligner les façades sur celles du ${niveauVu > 0 ? 'dessous' : 'dessus'}</button></div>` : ''}
       <p class="aide centre">Voulez-vous ajouter une pièce ?</p>
       ${BOUTONS_FICHIER}
       <div class="lignes"><button id="bAjout" type="button"${pieceChoisie != null ? ' class="sec"' : ''}>Ajouter une pièce</button></div>`;
@@ -1885,7 +1911,9 @@ function etapePieces() {
     const bra = $('#bRealign');
     if (bra) bra.addEventListener('click', () => realigner(niveauVu, maj));
     const b10 = $('#bRealign10');
-    if (b10) b10.addEventListener('click', () => realigner(niveauVu, maj, 10));
+    if (b10) b10.addEventListener('click', () => (modeRealign === 'dessous' ? realignerDessous(niveauVu, maj, 10) : realigner(niveauVu, maj, 10)));
+    const bdes = $('#bDessous');
+    if (bdes) bdes.addEventListener('click', () => realignerDessous(niveauVu, maj));
     const bru = $('#bRealignAnnule');
     if (bru) bru.addEventListener('click', () => { if (avantRealign) { etat = depuis(JSON.parse(avantRealign)) || etat; sauver(); } rapportRealign = ''; avantRealign = null; alignFait = true; maj(); });
     const bs = $('#bSuppr');

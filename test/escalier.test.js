@@ -58,3 +58,39 @@ test('3D : les marches de l\'escalier sont dessinées', () => {
   assert.equal(m.faces.filter((f) => f.kind === 'stair').length, 12);
   assert.ok(m.faces.every((f) => f.pts.every((p) => Number.isFinite(p.x + p.y + p.z))));
 });
+
+import { salles, poses, polygones, alignerSurDessous } from '../assemblage.js';
+test('aligner l\'étage sur le dessous : glisse l\'étage et remonte les murs du dessous', () => {
+  const rect = (a, b) => ({ murs: [{ longueur: a, angle: 90 }, { longueur: b, angle: 90 }, { longueur: a, angle: 90 }, { longueur: b, angle: 90 }], ferme: true, angleA: 90 });
+  const ep = { 0: 20, 1: 20, 2: 20, 3: 20 };
+  const bas = { piece: rect(400, 300), entree: { epaisseurMur: 20, porte: null }, ouvertures: [], nbOuv: {}, epaisseurs: ep, lien: null,
+    hauteurs: { 0: { constante: true, valeur: 250, points: [] }, 1: { constante: true, valeur: 220, points: [] }, 2: { constante: true, valeur: 250, points: [] }, 3: { constante: true, valeur: 250, points: [] } },
+    tremies: [{ sens: 'plafond', coin: 0, d1: 100, d2: 100, angle: 0, plancher: 25, contour: { murs: [{ longueur: 100, angle: 90 }, { longueur: 100, angle: 90 }, { longueur: 100, angle: 90 }, { longueur: 100, angle: 90 }], ferme: true, angleA: 90 } }] };
+  const etat = { adresse: {}, azimut: 0, pieces: [bas], piece: rect(400, 300), entree: { epaisseurMur: 20, porte: null }, ouvertures: [], nbOuv: {}, epaisseurs: ep, hauteurs: {}, tremies: [],
+    lien: { de: 0, ouv: 't0', d1: 100, d2: 100, angle: 0 } };
+  const sl0 = salles(etat);
+  const p0 = polygones(sl0, poses(sl0));
+  const dx = (sl) => { const p = polygones(sl, poses(sl)); return [Math.min(...p[1].map((q) => q.x)) - Math.min(...p[0].map((q) => q.x)), Math.min(...p[1].map((q) => q.y)) - Math.min(...p[0].map((q) => q.y))]; };
+  const avant = dx(sl0);
+  etat.lien.d1 = 103; // décalé de 3 cm
+  const sl = salles(etat);
+  const decale = dx(sl);
+  assert.ok(Math.hypot(decale[0] - avant[0], decale[1] - avant[1]) > 2.9);
+  const rap = alignerSurDessous(sl, 1);
+  const fin = dx(sl);
+  assert.ok(Math.hypot(fin[0] - avant[0], fin[1] - avant[1]) < 0.2, JSON.stringify([avant, decale, fin, rap]));
+  assert.ok(rap.deplacees.length === 1);
+  assert.equal(sl[0].hauteurs[1].valeur, 250);
+});
+
+import { planEnsembleSVG } from '../assemblage.js';
+test('plan d\'un étage avec le niveau du dessous en pointillés', () => {
+  const rect = (a, b) => ({ murs: [{ longueur: a, angle: 90 }, { longueur: b, angle: 90 }, { longueur: a, angle: 90 }, { longueur: b, angle: 90 }], ferme: true, angleA: 90 });
+  const ep = { 0: 20, 1: 20, 2: 20, 3: 20 };
+  const bas = { piece: rect(400, 300), entree: { epaisseurMur: 20, porte: null }, ouvertures: [], nbOuv: {}, epaisseurs: ep, lien: null, hauteurs: {},
+    tremies: [{ sens: 'plafond', coin: 0, d1: 100, d2: 100, angle: 0, plancher: 25, escalier: { present: true, largeur: 80, cote: 2, decalage: 0, jonctions: [], volees: [{ marches: 8, longueur: 80 }] }, contour: { murs: [{ longueur: 100, angle: 90 }, { longueur: 100, angle: 90 }, { longueur: 100, angle: 90 }, { longueur: 100, angle: 90 }], ferme: true, angleA: 90 } }] };
+  const etat = { adresse: {}, azimut: 0, pieces: [bas], piece: rect(400, 300), entree: { epaisseurMur: 20, porte: null }, ouvertures: [], nbOuv: {}, epaisseurs: ep, hauteurs: {}, tremies: [], lien: { de: 0, ouv: 't0', d1: 100, d2: 100, angle: 0 } };
+  assert.ok(planEnsembleSVG(etat, { niveau: 1 }).includes('stroke-dasharray'));
+  assert.ok(!planEnsembleSVG(etat, { niveau: 1 }).includes('9bd16b'), 'pas d\'escalier au-dessus de la trémie');
+  assert.ok(planEnsembleSVG(etat, { niveau: 0 }).includes('9bd16b'));
+});
