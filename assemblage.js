@@ -430,7 +430,7 @@ export function reajusterEtage(sl, niveau, tol = TOLERANCE_REALIGNEMENT) {
  * Écarts de moins de tol cm. Modifie sl. Renvoie un rapport.
  */
 export function alignerSurDessous(sl, niveau, tol = TOLERANCE_REALIGNEMENT, opt = {}) {
-  const rap = { questions: [], deplacees: [], murs: [], hauteurs: [], impossibles: [], proches: [], conflits: 0 };
+  const rap = { questions: [], gardes: [], deplacees: [], murs: [], hauteurs: [], impossibles: [], proches: [], conflits: 0 };
   const et = etagesSalles(sl);
   const ref = niveau > 0 ? niveau - 1 : niveau + 1;
   const hauts = sl.map((_, j) => j).filter((j) => et[j] === niveau);
@@ -532,18 +532,34 @@ export function alignerSurDessous(sl, niveau, tol = TOLERANCE_REALIGNEMENT, opt 
   // 3) hauteurs des murs du dessous
   const { paires: Q2 } = paires();
   const faits = new Set();
+  const cibles = new Map(); // hauteur du sol de l'étage, calculée avant toute modification
+  const cibleDe = (g) => {
+    if (!cibles.has(g)) { const L = sl[g] && sl[g].lien, parent = L && sl[L.de], tr = parent && estRefTremie(L.ouv) ? (parent.tremies || [])[indexTremie(L.ouv)] : null; cibles.set(g, parent && tr ? hauteurMax(parent) + (Number(tr.plancher) || 25) : null); }
+    return cibles.get(g);
+  };
+  for (const p of Q2) cibleDe(racine(p.j));
   for (const p of Q2) {
     if (Math.abs(p.d) > 0.5) { if (Math.abs(p.d) > tol) rap.proches.push({ pieceA: p.i, murA: p.wi, pieceB: p.j, murB: p.wj, d: r2(p.d) }); continue; }
     if (p.recouvre < 10) continue; // seulement les murs qui se superposent
     const cle = `${p.i}:${p.wi}`;
     if (faits.has(cle)) continue;
     faits.add(cle);
-    const X = sl[p.i], hm = hauteurMax(X), h = X.hauteurs && X.hauteurs[p.wi];
-    const actuelle = h && h.constante !== false && h.valeur > 0 ? h.valeur : null;
-    if (actuelle != null && actuelle >= hm - 0.5) continue;
+    // L'étage repose à : hauteur max de la pièce d'où l'on monte + épaisseur du plancher. Les murs du dessous montent jusque là, pas plus.
+    const cible = cibleDe(racine(p.j));
+    if (cible == null) continue;
+    const X = sl[p.i], h = X.hauteurs && X.hauteurs[p.wi];
+    if (h && h.constante === false) continue; // un mur incliné ou à ressaut garde son profil
+    const actuelle = h && h.valeur > 0 ? h.valeur : null;
+    if (actuelle != null && actuelle >= cible - 0.5) continue;
+    // une hauteur constante qui prolonge une pente voisine (même hauteur au raccord) est gardée : on ne casse pas l'inclinaison
+    const n = X.piece.murs.length;
+    const bout = (k, fin) => { const m = X.hauteurs && X.hauteurs[k]; if (!m) return null; if (m.constante !== false) return { cst: true, v: m.valeur }; const pts = (m.points || []).slice().sort((u, v) => u.x - v.x); const q = fin ? pts[pts.length - 1] : pts[0]; return q ? { cst: false, v: q.h } : null; };
+    const avant = bout((p.wi + n - 1) % n, true), apres = bout((p.wi + 1) % n, false);
+    const garde = [avant, apres].some((v) => v && !v.cst && actuelle != null && Math.abs(v.v - actuelle) < 1);
+    if (garde) { rap.gardes.push({ piece: p.i, mur: p.wi }); continue; }
     if (!X.hauteurs) X.hauteurs = {};
-    X.hauteurs[p.wi] = { constante: true, valeur: hm, points: [] };
-    rap.hauteurs.push({ piece: p.i, mur: p.wi, de: actuelle, a: hm });
+    X.hauteurs[p.wi] = { constante: true, valeur: cible, points: [] };
+    rap.hauteurs.push({ piece: p.i, mur: p.wi, de: actuelle, a: cible });
   }
   paires();
   rap.questions = questions.slice();

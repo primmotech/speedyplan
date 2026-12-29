@@ -80,7 +80,7 @@ test('aligner l\'étage sur le dessous : glisse l\'étage et remonte les murs du
   const fin = dx(sl);
   assert.ok(Math.hypot(fin[0] - avant[0], fin[1] - avant[1]) < 0.2, JSON.stringify([avant, decale, fin, rap]));
   assert.ok(rap.deplacees.length === 1);
-  assert.equal(sl[0].hauteurs[1].valeur, 250);
+  assert.equal(sl[0].hauteurs[1].valeur, 275); // 250 (hauteur max) + 25 (plancher), pas la hauteur max de la pièce
 });
 
 import { planEnsembleSVG } from '../assemblage.js';

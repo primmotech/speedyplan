@@ -1848,6 +1848,7 @@ function realignerDessous(niveau, maj, tol = TOLERANCE_REALIGNEMENT, reprise = f
   for (const d of rap.deplacees) L.push(`L'étage (à partir de « ${esc(nomP(d.piece))} ») est déplacé de ${fmt(Math.hypot(d.x, d.y))} cm pour que ses façades coïncident avec celles du dessous.`);
   for (const m of rap.murs) L.push(`Façade : mur ${m.mur + 1} de « ${esc(nomP(m.piece))} » déplacé de ${fmt(Math.abs(m.delta))} cm ${m.delta > 0 ? 'vers l\'extérieur' : 'vers l\'intérieur'}.`);
   for (const h of rap.hauteurs) L.push(`Mur ${h.mur + 1} de « ${esc(nomP(h.piece))} » (dessous) : hauteur ${h.de != null ? `${fmt(h.de)} cm → ` : 'variable → '}${fmt(h.a)} cm pour toucher l'étage.`);
+  for (const g of rap.gardes) L.push(`Mur ${g.mur + 1} de « ${esc(nomP(g.piece))} » (dessous) : sa hauteur prolonge une pente voisine, on la garde.`);
   for (const i of rap.impossibles) L.push(`Non réglé : mur ${i.murB + 1} de « ${esc(nomP(i.pieceB))} » (${fmt(Math.abs(i.d))} cm) : c'est le mur de départ, qu'on ne touche pas.`);
   for (const p of rap.proches) L.push(`Presque aligné, mais écarté de ${fmt(Math.abs(p.d))} cm (plus que ${fmt(tol)} cm) : mur ${p.murA + 1} de « ${esc(nomP(p.pieceA))} » et mur ${p.murB + 1} de « ${esc(nomP(p.pieceB))} ».`);
   if (rap.conflits) L.push('Certaines façades demandent des déplacements contraires : vérifiez vos mesures.');
