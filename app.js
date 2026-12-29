@@ -1843,18 +1843,18 @@ function realigner(niveau, maj, tol = TOLERANCE_REALIGNEMENT) {
 
 /** Aligne les façades de l'étage sur celles du dessous, et remonte les murs du dessous pour qu'ils collent. */
 let choixDessous = {};
-function realignerDessous(niveau, maj, tol = TOLERANCE_REALIGNEMENT, reprise = false) {
+function realignerDessous(niveau, maj, tol = TOLERANCE_REALIGNEMENT, reprise = false, interieurs = modeRealign === 'dessousInt') {
   if (reprise && avantRealign) etat = depuis(JSON.parse(avantRealign)) || etat; // on repart de la fiche d'avant, avec les réponses données
   else if (!reprise) choixDessous = {};
   const sl = salles(etat);
   const frais = !avantRealign;
   if (frais) avantRealign = JSON.stringify(etat);
-  modeRealign = 'dessous';
+  modeRealign = interieurs ? 'dessousInt' : 'dessous';
   tolDessous = tol;
-  const rap = alignerSurDessous(sl, niveau, tol, { choix: choixDessous });
+  const rap = alignerSurDessous(sl, niveau, tol, { choix: choixDessous, interieurs });
   const L = [];
   for (const d of rap.deplacees) L.push(`L'étage (à partir de « ${esc(nomP(d.piece))} ») est déplacé de ${fmt(Math.hypot(d.x, d.y))} cm pour que ses façades coïncident avec celles du dessous.`);
-  for (const m of rap.murs) L.push(`Façade : mur ${m.mur + 1} de « ${esc(nomP(m.piece))} » déplacé de ${fmt(Math.abs(m.delta))} cm ${m.delta > 0 ? 'vers l\'extérieur' : 'vers l\'intérieur'}.`);
+  for (const m of rap.murs) L.push(`${interieurs ? 'Mur intérieur' : 'Façade'} : mur ${m.mur + 1} de « ${esc(nomP(m.piece))} » déplacé de ${fmt(Math.abs(m.delta))} cm ${m.delta > 0 ? 'vers l\'extérieur' : 'vers l\'intérieur'}.`);
   for (const h of rap.hauteurs) L.push(`Mur ${h.mur + 1} de « ${esc(nomP(h.piece))} » (dessous) : hauteur ${h.de != null ? `${fmt(h.de)} cm → ` : 'variable → '}${fmt(h.a)} cm pour toucher l'étage.`);
   for (const g of rap.gardes) L.push(`Mur ${g.mur + 1} de « ${esc(nomP(g.piece))} » (dessous) : sa hauteur prolonge une pente voisine, on la garde.`);
   for (const i of rap.impossibles) L.push(`Non réglé : mur ${i.murB + 1} de « ${esc(nomP(i.pieceB))} » (${fmt(Math.abs(i.d))} cm) : c'est le mur de départ, qu'on ne touche pas.`);
@@ -1864,7 +1864,7 @@ function realignerDessous(niveau, maj, tol = TOLERANCE_REALIGNEMENT, reprise = f
   const rien = !rap.deplacees.length && !rap.murs.length && !rap.hauteurs.length && !rap.questions.length;
   if (rien && frais) avantRealign = null;
   const cartesQ = rap.questions.map((x) => `<div class="carte" style="margin-top:8px"><p class="resume">Mur ${x.wj + 1} de « ${esc(nomP(x.j))} » (étage) et mur ${x.wi + 1} de « ${esc(nomP(x.i))} » (dessous) : ${x.anti ? `ces murs se prolongent l'un l'autre par leur face intérieure, avec ${fmt(Math.abs(x.dI))} cm d'écart.` : `face intérieure : ${fmt(Math.abs(x.dI))} cm d'écart ; face extérieure : ${fmt(Math.abs(x.dE))} cm d'écart (épaisseurs différentes).`} Que faut-il aligner ?</p><div class="lignes" style="flex-wrap:wrap;margin-top:8px"><button type="button" style="flex:none" data-q="${x.cle}" data-r="int">Les faces intérieures</button>${x.extPossible ? `<button type="button" class="sec" style="flex:none" data-q="${x.cle}" data-r="ext">Les faces extérieures</button>` : ''}<button type="button" class="sec" style="flex:none" data-q="${x.cle}" data-r="non">Ne rien changer</button></div></div>`).join('');
-  rapportRealign = `<div class="carte"><p class="resume"><b>${rap.questions.length && !rap.deplacees.length && !rap.murs.length && !rap.hauteurs.length ? 'Une question avant d\'aligner :' : rien ? `Rien à ajuster : les façades coïncident déjà avec celles du dessous (écarts de moins de ${fmt(tol)} cm).` : 'Façades alignées sur le niveau du dessous.'}</b>${L.length ? '<br>' + L.join('<br>') : ''}</p>${cartesQ}${plusLarge ? '<div class="lignes" style="margin-top:8px"><button id="bRealign10" type="button">Aligner aussi jusqu\'à 10 cm</button></div>' : ''}${avantRealign ? '<div class="lignes" style="margin-top:8px"><button id="bRealignAnnule" type="button" class="sec">Annuler l\'alignement</button></div>' : ''}</div>`;
+  rapportRealign = `<div class="carte"><p class="resume"><b>${rap.questions.length && !rap.deplacees.length && !rap.murs.length && !rap.hauteurs.length ? 'Une question avant d\'aligner :' : rien ? `Rien à ajuster : les ${interieurs ? 'murs intérieurs' : 'façades'} coïncident déjà avec ceux du dessous (écarts de moins de ${fmt(tol)} cm).` : (interieurs ? 'Murs intérieurs alignés sur ceux du dessous.' : 'Façades alignées sur le niveau du dessous.')}</b>${L.length ? '<br>' + L.join('<br>') : ''}</p>${cartesQ}${plusLarge ? '<div class="lignes" style="margin-top:8px"><button id="bRealign10" type="button">Aligner aussi jusqu\'à 10 cm</button></div>' : ''}${avantRealign ? '<div class="lignes" style="margin-top:8px"><button id="bRealignAnnule" type="button" class="sec">Annuler l\'alignement</button></div>' : ''}</div>`;
   sauver();
   alignFait = true; alignInfo = ''; alignAlertes = [];
   maj();
@@ -1934,7 +1934,7 @@ function etapePieces() {
       <p class="resume centre">${sl.length} pièce${sl.length > 1 ? 's' : ''} mesurée${sl.length > 1 ? 's' : ''}${nonPlacees ? ' (certaines ne sont pas placées)' : ''}</p>
       ${carteSelection(sl)}
       ${nbNiveau > 1 && pieceChoisie == null ? '<div class="lignes" style="margin-bottom:12px"><button id="bRealign" type="button" class="sec">Réaligner les murs de l\'étage</button></div>' : ''}
-      ${pieceChoisie == null && niveaux.includes(niveauVu > 0 ? niveauVu - 1 : niveauVu + 1) && niveauVu !== 0 ? `<div class="lignes" style="margin-bottom:12px"><button id="bDessous" type="button" class="sec">Aligner les façades sur celles du ${niveauVu > 0 ? 'dessous' : 'dessus'}</button></div>` : ''}
+      ${pieceChoisie == null && niveaux.includes(niveauVu > 0 ? niveauVu - 1 : niveauVu + 1) && niveauVu !== 0 ? `<div class="lignes" style="margin-bottom:12px"><button id="bDessous" type="button" class="sec">Aligner les façades sur celles du ${niveauVu > 0 ? 'dessous' : 'dessus'}</button></div><div class="lignes" style="margin-bottom:12px"><button id="bDessousInt" type="button" class="sec">Aligner les murs intérieurs sur ceux du ${niveauVu > 0 ? 'dessous' : 'dessus'}</button></div>` : ''}
       <p class="aide centre">Voulez-vous ajouter une pièce ?</p>
       ${BOUTONS_FICHIER}
       <div class="lignes" style="margin:12px 0"><button id="bSupprFiche" type="button" class="danger">Supprimer toute la fiche</button></div>
@@ -1944,10 +1944,12 @@ function etapePieces() {
     const bra = $('#bRealign');
     if (bra) bra.addEventListener('click', () => realigner(niveauVu, maj));
     const b10 = $('#bRealign10');
-    if (b10) b10.addEventListener('click', () => (modeRealign === 'dessous' ? realignerDessous(niveauVu, maj, 10) : realigner(niveauVu, maj, 10)));
-    app.querySelectorAll('[data-q]').forEach((b) => b.addEventListener('click', () => { choixDessous[b.dataset.q] = b.dataset.r; realignerDessous(niveauVu, maj, tolDessous, true); }));
+    if (b10) b10.addEventListener('click', () => (modeRealign === 'etage' ? realigner(niveauVu, maj, 10) : realignerDessous(niveauVu, maj, 10, false, modeRealign === 'dessousInt')));
+    app.querySelectorAll('[data-q]').forEach((b) => b.addEventListener('click', () => { choixDessous[b.dataset.q] = b.dataset.r; realignerDessous(niveauVu, maj, tolDessous, true, modeRealign === 'dessousInt'); }));
     const bdes = $('#bDessous');
-    if (bdes) bdes.addEventListener('click', () => realignerDessous(niveauVu, maj));
+    if (bdes) bdes.addEventListener('click', () => realignerDessous(niveauVu, maj, TOLERANCE_REALIGNEMENT, false, false));
+    const bdesI = $('#bDessousInt');
+    if (bdesI) bdesI.addEventListener('click', () => realignerDessous(niveauVu, maj, TOLERANCE_REALIGNEMENT, false, true));
     const bru = $('#bRealignAnnule');
     if (bru) bru.addEventListener('click', () => { if (avantRealign) { etat = depuis(JSON.parse(avantRealign)) || etat; sauver(); } rapportRealign = ''; avantRealign = null; alignFait = true; maj(); });
     const bs = $('#bSuppr');

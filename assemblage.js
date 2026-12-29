@@ -437,6 +437,7 @@ export function alignerSurDessous(sl, niveau, tol = TOLERANCE_REALIGNEMENT, opt 
   const bas = sl.map((_, j) => j).filter((j) => et[j] === ref);
   if (!hauts.length || !bas.length) return rap;
   const racine = (j) => { let k = j, g = 0; while (sl[k].lien && !estRefTremie(sl[k].lien.ouv) && sl[sl[k].lien.de] && g++ < 50) k = sl[k].lien.de; return k; };
+  const interieurs = !!opt.interieurs; // murs intérieurs de l'étage (au lieu des façades)
   const questions = [];
   const paires = () => {
     const ps = poses(sl), polys = polygones(sl, ps), res = [];
@@ -444,12 +445,12 @@ export function alignerSurDessous(sl, niveau, tol = TOLERANCE_REALIGNEMENT, opt 
     for (const j of hauts) {
       if (!ps[j] || !sl[j].piece.ferme) continue;
       for (let wj = 0; wj < sl[j].piece.murs.length; wj++) {
-        if (!estFacade(sl, ps, polys, et, j, wj)) continue;
+        if (estFacade(sl, ps, polys, et, j, wj) === interieurs) continue;
         const BE = murGlobal(sl[j], ps[j], wj, 'ext'), BI = murGlobal(sl[j], ps[j], wj, 'int');
         for (const i of bas) {
           if (!ps[i] || !sl[i].piece.ferme) continue;
           for (let wi = 0; wi < sl[i].piece.murs.length; wi++) {
-            if (!estFacade(sl, ps, polys, et, i, wi)) continue;
+            if (!interieurs && !estFacade(sl, ps, polys, et, i, wi)) continue;
             const AE = murGlobal(sl[i], ps[i], wi, 'ext'), AI = murGlobal(sl[i], ps[i], wi, 'int');
             const dot = AE.u.x * BE.u.x + AE.u.y * BE.u.y;
             if (Math.abs(dot) < 0.999) continue;
@@ -464,6 +465,7 @@ export function alignerSurDessous(sl, niveau, tol = TOLERANCE_REALIGNEMENT, opt 
             let d = dE, face = 'ext';
             const choix = opt.choix && opt.choix[cle];
             if (choix === 'non') continue;
+            if (interieurs && !anti) { res.push({ j, wj, i, wi, d: dI, face: 'int', recouvre, sens: 1, n: AI.n, nB: BI.n }); continue; }
             if (anti) {
               if (Math.abs(dI) > tol) { res.push({ j, wj, i, wi, d: dI, face: 'int', recouvre: -1, sens: -1, n: AI.n, nB: BI.n }); continue; }
               if (choix === 'int') { if (Math.abs(dI) > 0.05) res.push({ j, wj, i, wi, d: dI, face: 'int', recouvre: -1, sens: -1, n: AI.n, nB: BI.n }); continue; }
@@ -485,7 +487,7 @@ export function alignerSurDessous(sl, niveau, tol = TOLERANCE_REALIGNEMENT, opt 
     return { ps, paires: res };
   };
   // 1) on glisse l'étage (chaque groupe de pièces relié au dessous par une trémie)
-  const { ps: ps0, paires: P0 } = paires();
+  const { ps: ps0, paires: P0 } = interieurs ? { ps: poses(sl), paires: [] } : paires();
   const groupes = new Map();
   for (const p of P0) { const g = racine(p.j); if (!groupes.has(g)) groupes.set(g, []); groupes.get(g).push(p); }
   for (const [g, liste] of groupes) {

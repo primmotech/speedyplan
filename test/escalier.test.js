@@ -112,3 +112,24 @@ test('mezzanine : un mur du dessus prolonge, côté intérieur, un mur du dessou
   const r3 = alignerSurDessous(salles(st3), 1, 5, { choix: { [q.cle]: 'non' } });
   assert.equal(r3.questions.length, 0);
 });
+
+import { entreeDepuis } from '../assemblage.js';
+test('étage à deux pièces : façades puis murs intérieurs, sans erreur, et décalage corrigé', () => {
+  const rect = (a, b) => ({ murs: [{ longueur: a, angle: 90 }, { longueur: b, angle: 90 }, { longueur: a, angle: 90 }, { longueur: b, angle: 90 }], ferme: true, angleA: 90 });
+  const ep = { 0: 20, 1: 20, 2: 20, 3: 20 };
+  const porte = { type: 'porte', mode: 'battante', mur: 1, largeur: 90, hauteur: 210, distanceCoinGauche: 100, charniere: 'gauche', ouverture: 'interieur' };
+  const h = [0, 1, 2, 3].reduce((o, i) => ({ ...o, [i]: { constante: true, valeur: 250, points: [] } }), {});
+  const X = { piece: rect(400, 300), entree: { epaisseurMur: 20, porte: { largeur: 90, hauteur: 210, distanceCoinGauche: 50, ouverture: 'interieur', charniere: 'gauche' } }, ouvertures: [{ ...porte }], nbOuv: { 1: 1 }, epaisseurs: ep, hauteurs: h, lien: null, nom: 'X',
+    tremies: [{ sens: 'plafond', coin: 0, d1: 100, d2: 100, angle: 0, plancher: 25, contour: { murs: [{ longueur: 100, angle: 90 }, { longueur: 100, angle: 90 }, { longueur: 100, angle: 90 }, { longueur: 100, angle: 90 }], ferme: true, angleA: 90 } }] };
+  const mk = (nom, lien, ouvs) => { const e = entreeDepuis(porte, 20); e.porte.distanceCoinGauche = 100; return { piece: rect(300, 200), entree: e, ouvertures: ouvs || [], nbOuv: {}, epaisseurs: ep, hauteurs: h, lien, nom, tremies: [] }; };
+  const Y = mk('Y', { de: 0, ouv: 0, decalage: { along: 0, normal: 0 } });
+  const U1 = { piece: rect(400, 300), entree: { epaisseurMur: 20, porte: { largeur: 90, hauteur: 210, distanceCoinGauche: 50, ouverture: 'interieur', charniere: 'gauche' } }, ouvertures: [{ ...porte }], nbOuv: { 1: 1 }, epaisseurs: ep, hauteurs: h, nom: 'U1', tremies: [], lien: { de: 0, ouv: 't0', d1: 100, d2: 100, angle: 0 } };
+  const etat = { adresse: {}, azimut: 0, pieces: [X, Y, U1], ...mk('U2', { de: 2, ouv: 0, decalage: { along: 3, normal: 0 } }) };
+  const sl = salles(etat);
+  const a = alignerSurDessous(sl, 1, 5, {});
+  const b = alignerSurDessous(salles(etat), 1, 5, { interieurs: true });
+  assert.ok(Array.isArray(a.murs) && Array.isArray(b.murs));
+  const p = polygones(sl, poses(sl));
+  const minY = (j) => Math.min(...p[j].map((q) => q.y));
+  assert.ok(Math.abs((minY(3) - minY(1))) < 0.2, 'les deux étages sont alignés');
+});
