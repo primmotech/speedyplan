@@ -260,8 +260,8 @@ function parcours() {
     }
   }
   P.push({ t: 'Épaisseur des murs', f: etapeEpaisseursMurs });
-  if (etat.epaisseurs.regle && etat.epaisseurs.regle.identique === false) {
-    for (let i = 0; i < n; i++) P.push({ t: `Mur ${i + 1} · épaisseur`, f: () => etapeEpaisseurMurPlan(i) });
+  for (let i = 0; i < n; i++) {
+    if ((etat.epaisseurs.regle && etat.epaisseurs.regle.identique === false) || soloEp === i) P.push({ t: `Mur ${i + 1} · épaisseur`, f: () => etapeEpaisseurMurPlan(i) });
   }
   P.push({ t: 'Plafond', f: etapePlafond });
   if (etat.hauteurs.plafond && etat.hauteurs.plafond.horizontal === false) {
@@ -310,12 +310,19 @@ function basculerSommaire() {
 $('#titreEtape').addEventListener('click', basculerSommaire);
 
 function aller(i) {
-  murEdite = null;
   const som = $('#sommaire');
   if (som) som.remove();
   arreterBoussole();
-  const P = parcours();
-  etat.etape = Math.max(0, Math.min(P.length - 1, i));
+  let P = parcours();
+  const idx = Math.max(0, Math.min(P.length - 1, i));
+  etat.etape = idx;
+  if (soloEp != null) { // fin de la modification d'une seule épaisseur : on retrouve l'écran visé dans le parcours normal
+    const titre = P[idx].t;
+    soloEp = null;
+    P = parcours();
+    const k = P.findIndex((e) => e.t === titre);
+    etat.etape = k >= 0 ? k : Math.min(idx, P.length - 1);
+  }
   sauver();
   rendre();
   window.scrollTo(0, 0);
@@ -603,7 +610,6 @@ function etapeMurs() {
         <p class="aide" style="margin:8px 0 0">Pour le dernier mur, l'angle est celui avec le mur 1.</p>
       </div>
     </div>
-    ${murEdite != null && murEdite < etat.piece.murs.length ? `<div class="carte" id="carteEp"><p class="resume centre"><b>Mur ${murEdite + 1}</b> : épaisseur</p>${champ('Épaisseur du mur (cm)', 'epaisseurs.' + murEdite, 'num plein')}</div>` : ''}
     <div class="lignes" id="boutonsAjout" style="margin-bottom:12px">
       <button id="bSuiv" type="button">Mur suivant</button>
       <button id="bDern" type="button" class="sec">C'est le dernier mur</button>
@@ -625,15 +631,6 @@ function etapeMurs() {
 `;
 
   lier(app, majMurs);
-  if (murEdite != null && $('#carteEp')) {
-    $('#carteEp input').addEventListener('input', () => {
-      const v = etat.epaisseurs[murEdite];
-      if (murEdite === 0 && v > 0) etat.entree.epaisseurMur = v;
-      const rg = etat.epaisseurs.regle;
-      if (rg && rg.identique === true && v > 0 && v !== rg.valeur) rg.identique = false; // ce mur a sa propre épaisseur
-      sauver();
-    });
-  }
   rendreLignes();
   majMurs();
 
@@ -798,15 +795,31 @@ const nouvelleOuv = (mur) => ({
 const chem = (o, k) => `ouvertures.${etat.ouvertures.indexOf(o)}.${k}`;
 
 /** Garde exactement n ouvertures sur le mur i (ajoute ou retire à la fin). */
+/** Une ouverture de la pièce « salle » disparaît (ou change d'indice) : on met à jour les ouvertures communes. */
+function majCommunes(salle, idx) {
+  etat.communes = (etat.communes || []).filter((c) => !(c.a.salle === salle && c.a.ref === idx) && !(c.b.salle === salle && c.b.ref === idx))
+    .map((c) => { const f = (x) => (x.salle === salle && typeof x.ref === 'number' && x.ref > idx ? { ...x, ref: x.ref - 1 } : x); return { a: f(c.a), b: f(c.b) }; });
+}
+
+/** Supprime l'ouverture o de la pièce k. */
+function supprimerOuverture(k, o) {
+  const S = salles(etat)[k];
+  const idx = S.ouvertures.indexOf(o);
+  if (idx < 0) return;
+  S.ouvertures.splice(idx, 1);
+  S.nbOuv[o.mur] = Math.max(0, (S.nbOuv[o.mur] || 0) - 1);
+  majCommunes(k, idx);
+  sauver();
+}
+
 function ajusterOuvertures(i, n) {
   const liste = etat.ouvertures.filter((o) => o.mur === i);
   for (let k = liste.length; k < n; k++) etat.ouvertures.push(nouvelleOuv(i));
   for (let k = liste.length; k > n; k--) {
     const derniere = etat.ouvertures.filter((o) => o.mur === i).pop();
-    const idx = etat.ouvertures.indexOf(derniere), act = etat.pieces.length;
+    const idx = etat.ouvertures.indexOf(derniere);
     etat.ouvertures.splice(idx, 1);
-    etat.communes = (etat.communes || []).filter((c) => !(c.a.salle === act && c.a.ref === idx) && !(c.b.salle === act && c.b.ref === idx))
-      .map((c) => { const f = (x) => (x.salle === act && typeof x.ref === 'number' && x.ref > idx ? { ...x, ref: x.ref - 1 } : x); return { a: f(c.a), b: f(c.b) }; });
+    majCommunes(etat.pieces.length, idx);
   }
 }
 
@@ -1474,7 +1487,8 @@ let pieceChoisie = null; // pièce touchée sur le plan, à modifier
 let infoCommunes = ''; // ouvertures communes reconnues automatiquement
 let niveauVu = null; // niveau (étage) affiché sur le plan des pièces
 let murChoisi = null; // mur de cette pièce à modifier
-let murEdite = null; // mur dont on modifie aussi l'épaisseur (depuis le plan des pièces)
+let soloEp = null; // mur dont on ne modifie que l'épaisseur (depuis le plan des pièces)
+let sousMenu = null; // sous-menu du mur choisi : null | 'ouv' | { o, suppr }
 let confirmSuppr = false; // demande de confirmation avant de supprimer la pièce choisie
 
 const nomP = (j) => nomSalle(salles(etat)[j], j);
@@ -1487,6 +1501,8 @@ function indexEtape(cible) {
   if (!cible) return 0;
   if (cible.type === 'mur') return trouve('Murs');
   if (cible.type === 'tremies') return trouve('Trémies');
+  if (cible.type === 'hauteur') return trouve(`Mur ${cible.i + 1} · hauteur`);
+  if (cible.type === 'epaisseur') return trouve(`Mur ${cible.i + 1} · épaisseur`);
   if (cible.type === 'entree') return trouve(etat.lien && estRefTremie(etat.lien.ouv) ? 'Départ depuis la trémie' : 'Position de la porte');
   const o = cible.o;
   const liste = etat.ouvertures.filter((x) => x.mur === o.mur);
@@ -1494,6 +1510,7 @@ function indexEtape(cible) {
 }
 
 function modifierPiece(k, cible = null) {
+  if (cible && cible.type === 'hauteur') { const P0 = salles(etat)[k]; if (P0.hauteurs && P0.hauteurs.plafond && P0.hauteurs.plafond.horizontal !== false) P0.hauteurs.plafond.horizontal = false; }
   const sl = salles(etat), n = sl.length;
   if (k !== n - 1) {
     sl.forEach((p, j) => { if (!p.nom || !p.nom.trim()) { p.nom = `Pièce ${j + 1}`; if (j === n - 1) etat.nom = p.nom; } });
@@ -1506,8 +1523,15 @@ function modifierPiece(k, cible = null) {
     etat.pieces = rangees.slice(0, -1).map((p) => extraire(p));
     remplir(etat, cible);
   }
-  ajoutPiece = false; ouvChoisie = null; pieceChoisie = null; murChoisi = null;
-  murEdite = cible && cible.type === 'mur' ? cible.i : null;
+  ajoutPiece = false; ouvChoisie = null; pieceChoisie = null; murChoisi = null; sousMenu = null;
+  soloEp = cible && cible.type === 'epaisseur' ? cible.i : null;
+  if (cible && cible.type === 'hauteur' && etat.hauteurs.plafond && etat.hauteurs.plafond.horizontal !== false) etat.hauteurs.plafond.horizontal = false; // ce mur aura sa propre hauteur
+  if (cible && cible.type === 'nouvelleOuv') {
+    const o = nouvelleOuv(cible.i);
+    etat.ouvertures.push(o);
+    etat.nbOuv[cible.i] = (etat.nbOuv[cible.i] || 0) + 1;
+    cible = { type: 'ouv', o };
+  }
   etat.etape = indexEtape(cible);
   sauver();
   rendre();
@@ -1595,15 +1619,40 @@ function carteSelection(sl) {
       <div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:center">${S.piece.murs.map((m, i) => `<button type="button" class="sec" data-mur="${i}" style="width:auto;padding:10px 14px">Mur ${i + 1} · ${fmt(m.longueur)} cm</button>`).join('')}</div>
       <div class="lignes" style="margin-top:12px;flex-direction:column;gap:8px"><button id="bTrem" type="button" style="flex:none">Les trémies de la pièce${(S.tremies || []).length ? ' (' + S.tremies.length + ')' : ''}</button><button id="bModif" type="button" class="sec" style="flex:none">Reprendre la pièce depuis le début</button><button id="bSuppr" type="button" class="danger" style="flex:none">Supprimer cette pièce</button></div></div>`;
   }
-  const el = [`<button type="button" style="flex:none" data-elem="mur">Le mur ${murChoisi + 1} lui-même (longueur, angle, épaisseur)</button>`];
-  if (murChoisi === 0) {
-    const lib = S.lien ? (estRefTremie(S.lien.ouv) ? `Le départ depuis la trémie de « ${esc(nomP(S.lien.de))} »` : `L'ouverture partagée avec « ${esc(nomP(S.lien.de))} »`) : 'La porte d\'entrée';
-    el.push(`<button type="button" style="flex:none" data-elem="entree">${lib}</button>`);
-  }
   const surMur = S.ouvertures.map((o, idx) => ({ o, idx })).filter((x) => x.o.mur === murChoisi);
-  surMur.forEach(({ o, idx }, j) => el.push(`<button type="button" style="flex:none" data-elem="ouv:${idx}">${o.type ? LIBELLE[o.type] : 'Ouverture'} ${j + 1}</button>`));
-  return `<div class="carte"><p class="resume centre"><b>« ${nom} » · mur ${murChoisi + 1}</b> : quel élément modifier ?</p>
-    <div class="lignes" style="flex-direction:column;gap:8px">${el.join('')}</div>
+  const nomO = (o, j) => `${o.type ? LIBELLE[o.type] : 'Ouverture'} ${j + 1}`;
+  const btn = (attr, txt, cls = '') => `<button type="button" ${cls ? `class="${cls}" ` : ''}style="flex:none" ${attr}>${txt}</button>`;
+  const titre = `<p class="resume centre"><b>« ${nom} » · mur ${murChoisi + 1}</b>`;
+  if (sousMenu && sousMenu.o) {
+    const j = surMur.findIndex((x) => x.o === sousMenu.o);
+    if (j < 0) { sousMenu = 'ouv'; } else if (sousMenu.suppr) {
+      return `<div class="carte" style="border-color:var(--danger)">${titre} · ${nomO(sousMenu.o, j)}</b></p><p class="aide centre">Supprimer cette ouverture ? Cette suppression est définitive.</p>
+        <div class="lignes" style="flex-direction:column;gap:8px">${btn('data-m="supprOui"', 'Oui, supprimer', 'danger')}${btn('data-m="supprNon"', 'Non, la garder', 'sec')}</div></div>`;
+    } else {
+      return `<div class="carte">${titre} · ${nomO(sousMenu.o, j)}</b></p>
+        <div class="lignes" style="flex-direction:column;gap:8px">${btn('data-m="modOuv"', 'Modifier cette ouverture')}${btn('data-m="supprOuv"', 'Supprimer cette ouverture', 'danger')}</div>
+        <div class="lignes" style="margin-top:12px">${btn('data-m="retOuv"', '‹ Les ouvertures du mur', 'sec')}</div></div>`;
+    }
+  }
+  if (sousMenu === 'ouv') {
+    const el = [];
+    if (murChoisi === 0) {
+      const lib = S.lien ? (estRefTremie(S.lien.ouv) ? `Le départ depuis la trémie de « ${esc(nomP(S.lien.de))} »` : `L'ouverture partagée avec « ${esc(nomP(S.lien.de))} »`) : 'La porte d\'entrée';
+      el.push(btn('data-elem="entree"', lib));
+    }
+    surMur.forEach(({ o }, j) => el.push(btn(`data-oi="${j}"`, `${nomO(o, j)}${o.largeur > 0 ? ' · ' + fmt(o.largeur) + ' cm' : ''}`)));
+    el.push(btn('data-m="ajoutOuv"', '＋ Ajouter une ouverture', 'sec'));
+    return `<div class="carte">${titre} · ouvertures</b> : laquelle modifier ?</p>
+      <div class="lignes" style="flex-direction:column;gap:8px">${el.join('')}</div>
+      <div class="lignes" style="margin-top:12px">${btn('data-m="retMur"', '‹ Retour au mur', 'sec')}</div></div>`;
+  }
+  return `<div class="carte">${titre}</b> : que voulez-vous modifier ?</p>
+    <div class="lignes" style="flex-direction:column;gap:8px">
+      ${btn('data-m="mur"', 'Le mur lui-même (longueur, angle)')}
+      ${btn('data-m="hauteur"', 'La hauteur du mur')}
+      ${btn('data-m="epaisseur"', "L'épaisseur du mur")}
+      ${btn('data-m="ouv"', `Les ouvertures du mur (${surMur.length + (murChoisi === 0 ? 1 : 0)})`)}
+    </div>
     <div class="lignes" style="margin-top:12px"><button id="bAutreMur" type="button" class="sec">‹ Un autre mur</button></div></div>`;
 }
 
@@ -1683,15 +1732,26 @@ function etapePieces() {
     if (bt) bt.addEventListener('click', () => modifierPiece(pieceChoisie, { type: 'tremies' }));
     const bm = $('#bModif');
     if (bm) bm.addEventListener('click', () => modifierPiece(pieceChoisie));
-    zone.querySelectorAll('[data-mur]').forEach((b) => b.addEventListener('click', () => { murChoisi = Number(b.dataset.mur); maj(); }));
+    zone.querySelectorAll('[data-mur]').forEach((b) => b.addEventListener('click', () => { murChoisi = Number(b.dataset.mur); sousMenu = null; maj(); }));
     const bRet = $('#bAutreMur');
-    if (bRet) bRet.addEventListener('click', () => { murChoisi = null; maj(); });
-    zone.querySelectorAll('[data-elem]').forEach((b) => b.addEventListener('click', () => {
-      const S = salles(etat)[pieceChoisie];
-      const v = b.dataset.elem;
-      const cible = v === 'mur' ? { type: 'mur', i: murChoisi } : v === 'entree' ? { type: 'entree' } : { type: 'ouv', o: S.ouvertures[Number(v.slice(4))] };
-      modifierPiece(pieceChoisie, cible);
+    if (bRet) bRet.addEventListener('click', () => { murChoisi = null; sousMenu = null; maj(); });
+    const surMurCourant = () => salles(etat)[pieceChoisie].ouvertures.filter((x) => x.mur === murChoisi);
+    zone.querySelectorAll('[data-m]').forEach((b) => b.addEventListener('click', () => {
+      const m = b.dataset.m, k = pieceChoisie, i = murChoisi;
+      if (m === 'mur') modifierPiece(k, { type: 'mur', i });
+      else if (m === 'hauteur') modifierPiece(k, { type: 'hauteur', i });
+      else if (m === 'epaisseur') modifierPiece(k, { type: 'epaisseur', i });
+      else if (m === 'ouv') { sousMenu = 'ouv'; maj(); }
+      else if (m === 'retMur') { sousMenu = null; maj(); }
+      else if (m === 'retOuv') { sousMenu = 'ouv'; maj(); }
+      else if (m === 'ajoutOuv') modifierPiece(k, { type: 'nouvelleOuv', i });
+      else if (m === 'modOuv') modifierPiece(k, { type: 'ouv', o: sousMenu.o });
+      else if (m === 'supprOuv') { sousMenu = { o: sousMenu.o, suppr: true }; maj(); }
+      else if (m === 'supprNon') { sousMenu = { o: sousMenu.o }; maj(); }
+      else if (m === 'supprOui') { supprimerOuverture(k, sousMenu.o); sousMenu = 'ouv'; maj(); }
     }));
+    zone.querySelectorAll('[data-oi]').forEach((b) => b.addEventListener('click', () => { sousMenu = { o: surMurCourant()[Number(b.dataset.oi)] }; maj(); }));
+    zone.querySelectorAll('[data-elem]').forEach((b) => b.addEventListener('click', () => modifierPiece(pieceChoisie, { type: 'entree' })));
     zone.querySelectorAll('[data-fix]').forEach((b) => b.addEventListener('click', () => {
       const [k, along, normal] = b.dataset.fix.split(':');
       salles(etat)[Number(k)].lien.decalage = { along: Number(along), normal: Number(normal) };
