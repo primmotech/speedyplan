@@ -88,6 +88,9 @@ export function planTremieSVG(room, trOrig, mode, opt = {}) {
     const u = { x: (q.x - p.x) / L, y: (q.y - p.y) / L };
     const mx = (p.x + q.x) / 2 - u.y * police * 1.7, my = (p.y + q.y) / 2 + u.x * police * 1.7; // côté intérieur
     svg += `<text x="${r(mx)}" y="${r(my + police * 0.3)}" fill="#8b9bab" font-size="${r(police * 0.8)}" text-anchor="middle" pointer-events="none" ${FONT}>mur ${i + 1}</text>`;
+    // longueur du mur, à l'extérieur (au-delà de la bande d'épaisseur)
+    const ox = (p.x + q.x) / 2 + u.y * (epM(i) + police * 1.1), oy = (p.y + q.y) / 2 - u.x * (epM(i) + police * 1.1);
+    svg += `<text x="${r(ox)}" y="${r(oy + police * 0.33)}" fill="#e6edf3" font-size="${r(police * 0.95)}" font-weight="600" text-anchor="middle" pointer-events="none" ${FONT}>${fmt(L)}</text>`;
   });
 
   // Coins numérotés (mode coin) ; le coin choisi est en rouge.

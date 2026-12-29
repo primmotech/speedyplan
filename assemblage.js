@@ -593,6 +593,17 @@ export function planEnsembleSVG(etat, opt = {}) {
     svg += `<text x="${r2(cx)}" y="${r2(cy)}" fill="#e6edf3" font-size="${r2(police)}" font-weight="700" text-anchor="middle" dominant-baseline="middle" pointer-events="none" ${FONT}>${esc(nomSalle(s, j))}</text>`;
   });
 
+  // Une seule pièce affichée : on écrit la longueur de chacun de ses murs.
+  if (exts.filter(Boolean).length === 1) {
+    const j = exts.findIndex(Boolean), pl = poly[j], n = pl.length;
+    pl.forEach((p, i) => {
+      const q = pl[(i + 1) % n], L = Math.hypot(q.x - p.x, q.y - p.y) || 1;
+      const u = { x: (q.x - p.x) / L, y: (q.y - p.y) / L };
+      const d = epMur(sl[j], i) + police * 1.1;
+      svg += `<text x="${r2((p.x + q.x) / 2 + u.y * d)}" y="${r2((p.y + q.y) / 2 - u.x * d + police * 0.33)}" fill="#e6edf3" font-size="${r2(police * 0.9)}" font-weight="600" text-anchor="middle" pointer-events="none" ${FONT}>${r2(sl[j].piece.murs[i].longueur)}</text>`;
+    });
+  }
+
   // Mur choisi pour modification.
   if (opt.murChoisi && poly[opt.murChoisi.piece]) {
     const j = opt.murChoisi.piece, i = opt.murChoisi.mur, pl = poly[j];
