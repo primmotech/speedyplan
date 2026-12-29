@@ -392,13 +392,17 @@ function etapeAdresse() {
     <div class="lignes" style="margin-top:24px"><button id="bSuppr" type="button" class="danger">Supprimer la fiche</button></div>`;
   lier(app);
   lierFichier();
-  $('#bSuppr').addEventListener('click', () => {
-    if (!confirm('Supprimer cette fiche et tout son contenu ?')) return;
-    arreterBoussole();
-    etat = neuf();
-    sauver();
-    rendre();
-  });
+  $('#bSuppr').addEventListener('click', supprimerFiche);
+}
+
+/** Efface toute la fiche (adresse, pièces, trémies…) après confirmation. */
+function supprimerFiche() {
+  if (!confirm('Supprimer cette fiche et tout son contenu (adresse, pièces, trémies…) ? Cette suppression est définitive.')) return;
+  arreterBoussole();
+  etat = neuf();
+  rapportRealign = ''; avantRealign = null;
+  sauver();
+  rendre();
 }
 
 // ---------- Orientation (boussole) ----------
@@ -1933,8 +1937,10 @@ function etapePieces() {
       ${pieceChoisie == null && niveaux.includes(niveauVu > 0 ? niveauVu - 1 : niveauVu + 1) && niveauVu !== 0 ? `<div class="lignes" style="margin-bottom:12px"><button id="bDessous" type="button" class="sec">Aligner les façades sur celles du ${niveauVu > 0 ? 'dessous' : 'dessus'}</button></div>` : ''}
       <p class="aide centre">Voulez-vous ajouter une pièce ?</p>
       ${BOUTONS_FICHIER}
+      <div class="lignes" style="margin:12px 0"><button id="bSupprFiche" type="button" class="danger">Supprimer toute la fiche</button></div>
       <div class="lignes"><button id="bAjout" type="button"${pieceChoisie != null ? ' class="sec"' : ''}>Ajouter une pièce</button></div>`;
     lierFichier();
+    $('#bSupprFiche').addEventListener('click', supprimerFiche);
     const bra = $('#bRealign');
     if (bra) bra.addEventListener('click', () => realigner(niveauVu, maj));
     const b10 = $('#bRealign10');
