@@ -1525,21 +1525,12 @@ function etapeHauteur(i) {
     <div id="gConst" class="carte">${champ('Hauteur du mur (cm)', ch('valeur'), 'num plein')}</div>
     <div id="gVar" hidden>
       <div class="carte">
-        <p class="aide">Mesurez chaque point où la hauteur change, à partir du premier coin du mur (le coin gauche). Le tableau est prérempli avec la hauteur précédente : corrigez-la.</p>
+        <p class="aide">Mesurez chaque point où la hauteur change, à partir du premier coin du mur (le coin gauche). Le tableau est prérempli avec le début et la fin du mur : corrigez les hauteurs, et insérez les points intermédiaires avec le « ＋ ».</p>
         <div class="entete-mur"><span></span><span>Distance du 1er coin (cm)</span><span>Hauteur (cm)</span><span></span></div>
         <div id="lignesH"></div>
-        <div class="grille" style="margin-top:8px">
-          <div><label>Distance (cm)</label><input id="nD" type="text" inputmode="decimal" autocomplete="off"></div>
-          <div><label>Hauteur (cm)</label><input id="nH" type="text" inputmode="decimal" autocomplete="off"></div>
-        </div>
       </div>
-      <div class="lignes" style="margin-bottom:12px">
-        <button id="bPoint" type="button">Ajouter le point</button>
-        <button id="bFin" type="button" class="sec">Fin du mur</button>
-      </div>
-      <p class="aide">« Fin du mur » place le point au dernier coin (${fmt(L)} cm) avec la hauteur saisie : pas besoin de taper la distance.</p>
+      <p class="aide">Touchez le « ＋ » entre deux lignes pour insérer un point à cet endroit, puis corrigez sa distance et sa hauteur.</p>
     </div>`;
-  const nD = $('#nD'), nH = $('#nH');
   const variable = () => h.constante === false;
   const maj = () => {
     $('#gConst').hidden = variable();
@@ -1550,28 +1541,43 @@ function etapeHauteur(i) {
       ouvs: ctxMur(i).ouvs,
       hauteur: variable() ? h.points : (h.valeur > 0 ? h.valeur : 250),
       mesure: variable() ? 'point' : 'hmur',
-      point: variable() ? { x: nombre(nD.value), h: nombre(nH.value) } : null,
+      point: null,
       titre: `Mur ${i + 1} · ${fmt(L)} cm`,
     });
   };
   const lignes = () => {
     h.points.sort((a, b) => a.x - b.x);
-    $('#lignesH').innerHTML = h.points.map((p, k) => `
+    const plus = (k) => `<button type="button" class="sec plus-point" data-plus="${k}" title="Insérer un point ici" aria-label="Insérer un point ici">＋</button>`;
+    const P = h.points;
+    $('#lignesH').innerHTML = (P.length && P[0].x > 0.01 ? plus(0) : '') + P.map((p, k) => `
       <div class="mur" data-k="${k}">
         <b>${k + 1}</b>
         <input data-champ="x" type="text" inputmode="decimal" value="${p.x}">
         <input data-champ="h" type="text" inputmode="decimal" value="${p.h}">
         <button type="button" class="danger" data-sup title="Supprimer ce point">✕</button>
-      </div>`).join('');
+      </div>${k < P.length - 1 ? plus(k + 1) : (p.x < L - 0.01 ? plus(k + 1) : '')}`).join('');
     $('#lignesH').querySelectorAll('.mur').forEach((ligne) => {
       const k = +ligne.dataset.k;
-      ligne.querySelectorAll('input').forEach((inp) => inp.addEventListener('input', () => {
-        h.points[k][inp.dataset.champ] = nombre(inp.value) ?? 0;
-        sauver(); maj();
-      }));
+      ligne.querySelectorAll('input').forEach((inp) => {
+        inp.addEventListener('input', () => { h.points[k][inp.dataset.champ] = nombre(inp.value) ?? 0; sauver(); maj(); });
+        inp.addEventListener('change', () => { if (h.points.some((p, m) => m && p.x < h.points[m - 1].x)) lignes(); }); // remet les lignes dans l'ordre des distances
+      });
       ligne.querySelector('[data-sup]').addEventListener('click', () => { h.points.splice(k, 1); sauver(); lignes(); maj(); });
     });
+    $('#lignesH').querySelectorAll('[data-plus]').forEach((b) => b.addEventListener('click', () => {
+      const k = +b.dataset.plus; // le nouveau point prend la place k
+      const av = P[k - 1], ap = P[k];
+      let x, hh;
+      if (av && ap) { x = r1((av.x + ap.x) / 2); hh = r1((av.h + ap.h) / 2); }
+      else if (ap) { x = 0; hh = ap.h; }
+      else { x = L; hh = av.h; }
+      P.splice(k, 0, { x, h: hh });
+      sauver(); lignes(); maj();
+      const champX = $('#lignesH').querySelector(`.mur[data-k="${k}"] input[data-champ="x"]`);
+      if (champX) { champX.focus(); champX.select(); }
+    }));
   };
+  const r1 = (n) => Math.round(n * 10) / 10;
   // Prérempli : début et fin du mur à la hauteur courante.
   const prerempli = () => {
     if (variable() && !h.points.length) {
@@ -1581,28 +1587,10 @@ function etapeHauteur(i) {
       lignes();
     }
   };
-  const ajoutPoint = (finMur) => {
-    const hh = nombre(nH.value);
-    const x = finMur ? L : nombre(nD.value);
-    if (!finMur && (x == null || x < 0 || x > L)) { nD.focus(); return; }
-    if (!(hh > 0)) { nH.focus(); return; }
-    const existant = h.points.find((p) => Math.abs(p.x - x) < 0.01);
-    if (existant) existant.h = hh; else h.points.push({ x, h: hh });
-    sauver();
-    nD.value = ''; nH.value = '';
-    lignes(); maj();
-    (finMur ? nH : nD).focus();
-  };
   lier(app, () => { prerempli(); maj(); });
   prerempli();
   lignes();
   maj();
-  nD.addEventListener('input', maj);
-  nH.addEventListener('input', maj);
-  nD.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); nH.focus(); } });
-  nH.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); ajoutPoint(false); } });
-  $('#bPoint').addEventListener('click', () => ajoutPoint(false));
-  $('#bFin').addEventListener('click', () => ajoutPoint(true));
   app.querySelectorAll('#gConst input').forEach((inp) => inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); aller(etat.etape + 1); } }));
   if (!variable()) $('#gConst input').focus();
 }
