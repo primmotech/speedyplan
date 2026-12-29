@@ -772,6 +772,19 @@ export function texteDecalage(dec, base = { along: 0, normal: 0 }) {
  * Plan d'ensemble en SVG. opt.selection : les ouvertures libres sont cliquables (data-ref="salle:ref").
  * opt.choisi : "salle:ref" mis en évidence. Vue : mur d'entrée de la pièce 1 en haut, comme les plans.
  */
+/** Extrémités et centre (repère global) d'une ouverture {salle, ref}. */
+function geoOuverture(sl, ps, x) {
+  const s = sl[x.salle], pose = ps[x.salle], ov = s && pose && ouvertureDe(s, x.ref);
+  if (!ov || !s.piece.ferme || ov.mur >= s.piece.murs.length) return null;
+  const loc = analyser(s.piece.murs, true).pts, n = s.piece.murs.length;
+  const p = appliquer(pose, loc[ov.mur]), q = appliquer(pose, loc[(ov.mur + 1) % n]);
+  const L = Math.hypot(q.x - p.x, q.y - p.y) || 1;
+  const u = { x: (q.x - p.x) / L, y: (q.y - p.y) / L };
+  const d0 = ov.o.distanceCoinGauche - decalCoin(vue({}, s), ov.mur), w = ov.o.largeur;
+  const A = { x: p.x + u.x * d0, y: p.y + u.y * d0 }, B = { x: p.x + u.x * (d0 + w), y: p.y + u.y * (d0 + w) };
+  return { A, B, c: { x: (A.x + B.x) / 2, y: (A.y + B.y) / 2 }, w, e: Math.max(epMur(s, ov.mur), 8), u };
+}
+
 export function planEnsembleSVG(etat, opt = {}) {
   const sl = salles(etat);
   const ps = poses(sl);
@@ -801,11 +814,14 @@ export function planEnsembleSVG(etat, opt = {}) {
   });
   if (!tous.length) return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 120"></svg>';
   const xs = tous.map((p) => p.x), ys = tous.map((p) => p.y);
-  const taille = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), 200);
-  const police = taille / 22, trait = taille / 170;
+  // Zoom sur une ouverture commune à deux pièces : on ne montre que les environs des deux ouvertures.
+  const zA = opt.zoomCommune ? geoOuverture(sl, ps, opt.zoomCommune.a) : null, zB = opt.zoomCommune ? geoOuverture(sl, ps, opt.zoomCommune.b) : null;
+  const zoom = zA && zB ? { cx: (zA.c.x + zB.c.x) / 2, cy: (zA.c.y + zB.c.y) / 2, demi: Math.max(110, Math.max(zA.w, zB.w) * 1.6 + Math.hypot(zA.c.x - zB.c.x, zA.c.y - zB.c.y)) } : null;
+  const taille = zoom ? zoom.demi * 2 : Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), 200);
+  const police = zoom ? taille / 30 : taille / 22, trait = zoom ? taille / 200 : taille / 170;
   const marge = police * 2.5;
-  const minX = Math.min(...xs) - marge, minY = Math.min(...ys) - marge;
-  const W = Math.max(...xs) + marge - minX, H = Math.max(...ys) + marge - minY;
+  const minX = zoom ? zoom.cx - zoom.demi * 1.25 : Math.min(...xs) - marge, minY = zoom ? zoom.cy - zoom.demi : Math.min(...ys) - marge;
+  const W = zoom ? zoom.demi * 2.5 : Math.max(...xs) + marge - minX, H = zoom ? zoom.demi * 2 : Math.max(...ys) + marge - minY;
   const P = (p) => `${r2(p.x)},${r2(p.y)}`;
 
   fantomes.forEach((f) => { svg += `<polygon points="${f.map(P).join(' ')}" fill="none" stroke="#8b98a5" stroke-opacity=".7" stroke-width="${r2(trait * 1.4)}" stroke-dasharray="${r2(trait * 5)} ${r2(trait * 4)}" pointer-events="none"/>`; });
@@ -908,6 +924,17 @@ export function planEnsembleSVG(etat, opt = {}) {
       if (t) dessiner(polygoneTremieEtage(s, s.lien, t), t.sens === 'sol' ? '▲ trémie' : '▼ trémie', null, false);
     }
   });
+
+  // Les deux ouvertures censées être la même : l'une en rouge, l'autre en jaune, reliées par un trait pointillé.
+  if (zoom) {
+    [[zA, '#ff6b6b'], [zB, '#f0b429']].forEach(([g, col]) => {
+      const nn = { x: -g.u.y, y: g.u.x };
+      const a2 = { x: g.A.x - nn.x * g.e, y: g.A.y - nn.y * g.e }, b2 = { x: g.B.x - nn.x * g.e, y: g.B.y - nn.y * g.e };
+      svg += `<polygon points="${[g.A, g.B, b2, a2].map(P).join(' ')}" fill="${col}" fill-opacity=".55" stroke="${col}" stroke-width="${r2(trait * 1.8)}" pointer-events="none"/>`;
+      svg += `<circle cx="${r2(g.c.x)}" cy="${r2(g.c.y)}" r="${r2(trait * 3)}" fill="${col}" pointer-events="none"/>`;
+    });
+    svg += `<line x1="${r2(zA.c.x)}" y1="${r2(zA.c.y)}" x2="${r2(zB.c.x)}" y2="${r2(zB.c.y)}" stroke="#e6edf3" stroke-width="${r2(trait * 1.4)}" stroke-dasharray="${r2(trait * 4)} ${r2(trait * 3)}" pointer-events="none"/>`;
+  }
 
   // Flèche du nord (repère de la pièce 1 : nord = (sin α, cos α), α = direction visée vers la porte).
   if (etat.azimut != null) {

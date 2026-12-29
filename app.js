@@ -1904,6 +1904,8 @@ function cartesCommunes(sl, ps) {
       return `<div class="carte" style="border-color:#ff6b6b"><button type="button" class="sec" data-commune="${i}" style="flex:none;text-align:left;white-space:normal">⚠ Ouverture commune ${nom(c.a)} ↔ ${nom(c.b)} : ${pb.join(', ')}. Touchez pour corriger.</button></div>`;
     }
     return `<div class="carte" style="border-color:#ff6b6b"><p class="resume centre"><b>Ouverture commune ${nom(c.a)} ↔ ${nom(c.b)}</b></p>
+      <div class="plan" style="margin:8px 0">${planEnsembleSVG(etat, { zoomCommune: c })}</div>
+      <p class="aide centre" style="margin-top:0"><span style="color:#ff6b6b">■</span> ${nom(c.a)} · <span style="color:#f0b429">■</span> ${nom(c.b)} · vues de dessus</p>
       <p class="aide centre">Ces deux ouvertures sont censées être la même, mais : ${pb.join(', ')}. Vérifiez vos mesures puis corrigez celle qui est fausse.</p>
       <div class="lignes" style="flex-direction:column;gap:8px">
         <button type="button" style="flex:none" data-comm-edit="${i}:a">Modifier l'ouverture de ${nom(c.a)}</button>
