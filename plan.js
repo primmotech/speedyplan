@@ -33,7 +33,7 @@ export function legende(etat) {
   const p = etat.entree.porte;
   if (p.largeur > 0) {
     const vit = [p.vitreHaut && 'vitrée en haut', p.vitreBas && 'vitrée en bas'].filter(Boolean).join(' et ');
-    lignes.push(`Porte ${fmt(p.largeur)} × ${p.hauteur ? fmt(p.hauteur) : '?'} cm${vit ? ', ' + vit : ''}`);
+    lignes.push(`${p.type === 'ouverture' ? 'Ouverture libre' : 'Porte'} ${fmt(p.largeur)} × ${p.hauteur ? fmt(p.hauteur) : '?'} cm${vit ? ', ' + vit : ''}`);
   }
   const nb = (t) => (etat.ouvertures || []).filter((o) => o.type === t).length;
   const plus = [nb('porte') && `${nb('porte')} autre(s) porte(s)`, nb('fenetre') && `${nb('fenetre')} fenêtre(s)`, nb('ouverture') && `${nb('ouverture')} ouverture(s) libre(s)`].filter(Boolean);
@@ -123,7 +123,9 @@ export function planSVG(etat, opt = {}) {
     const e = bouts(mur);
     if (!e) continue;
     const T = repereMur(e[0], e[1]);
-    const ra = Math.max(o.largeur, 20);
+    // seules les portes et fenêtres à battants dessinent un quart de cercle : les autres n'agrandissent pas le dessin
+    const bat = o.type !== 'ouverture' && o.mode !== 'coulissante' && o.mode !== 'fixe';
+    const ra = bat ? Math.max(o.largeur, 20) : 20;
     for (const [x, y] of [[o.distanceCoinGauche, -ra], [o.distanceCoinGauche + o.largeur, ra], [o.distanceCoinGauche, ra], [o.distanceCoinGauche + o.largeur, -ra]]) { const t = T(x, y); xs.push(t.x); ys.push(t.y); }
   }
   let minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);

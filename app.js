@@ -54,6 +54,14 @@ function depuis(s) {
       for (const p of e.pieces) if (p && !Array.isArray(p.tremies)) p.tremies = [];
       e.lien = s.lien && typeof s.lien === 'object' ? s.lien : null;
       if (e.pieces.some((p) => !p || !p.piece || !Array.isArray(p.piece.murs) || !p.entree)) return null;
+      // Anciennes fiches : l'ouverture partagée d'une pièce liée n'avait pas gardé son type (une « ouverture libre » était dessinée en porte).
+      const toutes = [...e.pieces, e];
+      toutes.forEach((p) => {
+        const L = p.lien;
+        if (!L || estRefTremie(L.ouv) || !p.entree.porte || p.entree.porte.type != null || !toutes[L.de]) return;
+        const X = toutes[L.de], ov = X.entree && ouvertureDe({ entree: X.entree, ouvertures: X.ouvertures || [] }, L.ouv);
+        if (ov && ov.o && ov.o.type) { p.entree.porte.type = ov.o.type; p.entree.porte.mode = ov.o.mode ?? (ov.o.type === 'porte' ? 'battante' : null); }
+      });
       return e;
     }
   } catch { /* données illisibles */ }
