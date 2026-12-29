@@ -53,7 +53,25 @@ export function planTremieSVG(room, trOrig, mode, opt = {}) {
   const Pt = (p) => `${r(p.x)},${r(p.y)}`;
 
   let svg = `<polygon points="${P.map(Pt).join(' ')}" fill="rgba(76,194,255,.08)" stroke="#4cc2ff" stroke-width="${r(trait * 1.6)}" stroke-linejoin="round"/>`;
-  svg += `<text x="${r(P[0].x - police * 0.3)}" y="${r(P[0].y - police * 0.9)}" fill="#8b9bab" font-size="${r(police * 0.8)}" text-anchor="end" ${FONT}>mur 1 →</text>`;
+
+  // Les ouvertures de la pièce (porte d'entrée comprise) sur leurs murs, et le numéro de chaque mur : pour bien repérer les coins.
+  const COUL = { porte: '#f0b429', fenetre: '#7fd6ff', ouverture: '#3fb97f' };
+  const ouvs = [];
+  const pe = room.entree && room.entree.porte;
+  if (pe && pe.largeur > 0 && pe.distanceCoinGauche != null && !(room.lien && String(room.lien.ouv).startsWith('t'))) ouvs.push({ mur: 0, type: 'porte', d: pe.distanceCoinGauche, l: pe.largeur });
+  for (const o of room.ouvertures || []) if (o.type && o.largeur > 0 && o.distanceCoinGauche != null && o.mur < n) ouvs.push({ mur: o.mur, type: o.type, d: o.distanceCoinGauche, l: o.largeur });
+  for (const o of ouvs) {
+    const a = P[o.mur], b = P[(o.mur + 1) % n], L = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+    const u = { x: (b.x - a.x) / L, y: (b.y - a.y) / L };
+    const d0 = Math.max(0, Math.min(L, o.d)), d1 = Math.max(0, Math.min(L, o.d + o.l));
+    svg += `<line x1="${r(a.x + u.x * d0)}" y1="${r(a.y + u.y * d0)}" x2="${r(a.x + u.x * d1)}" y2="${r(a.y + u.y * d1)}" stroke="${COUL[o.type] || '#f0b429'}" stroke-width="${r(trait * 6)}" stroke-linecap="butt" pointer-events="none"/>`;
+  }
+  P.forEach((p, i) => {
+    const q = P[(i + 1) % n], L = Math.hypot(q.x - p.x, q.y - p.y) || 1;
+    const u = { x: (q.x - p.x) / L, y: (q.y - p.y) / L };
+    const mx = (p.x + q.x) / 2 - u.y * police * 1.7, my = (p.y + q.y) / 2 + u.x * police * 1.7; // côté intérieur
+    svg += `<text x="${r(mx)}" y="${r(my + police * 0.3)}" fill="#8b9bab" font-size="${r(police * 0.8)}" text-anchor="middle" pointer-events="none" ${FONT}>mur ${i + 1}</text>`;
+  });
 
   // Coins numérotés (mode coin) ; le coin choisi est en rouge.
   if (mode === 'coin') {

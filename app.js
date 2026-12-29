@@ -1108,7 +1108,7 @@ function etapeTremieCoin(k) {
   if (t.coin == null) { t.coin = 0; sauver(); }
   app.innerHTML = `
     <div class="plan" id="dessin"></div>
-    <p class="aide">${t.sens === 'sol' ? 'Le sol' : 'Le plafond'} de la pièce vu de dessus. Choisissez le coin entre deux murs depuis lequel vous allez situer la trémie : touchez-le sur le plan.</p>
+    <p class="aide">${t.sens === 'sol' ? 'Le sol' : 'Le plafond'} de la pièce vu de dessus. Choisissez le coin entre deux murs depuis lequel vous allez situer la trémie : touchez-le sur le plan. Les portes (jaune), fenêtres (bleu) et ouvertures (vert) vous aident à vous repérer.</p>
     <div class="carte" id="infoCoin"></div>`;
   const maj = () => {
     $('#dessin').innerHTML = planTremieSVG(etat, t, 'coin');
