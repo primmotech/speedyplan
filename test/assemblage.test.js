@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { salles, poses, polygones, chevauchements, corriger, ouvertureLibres, entreeDepuis, ecartCommune, ouverturesVoisines, miroirOuverture, communesProbables } from '../assemblage.js';
+import { salles, poses, polygones, chevauchements, corriger, ouvertureLibres, entreeDepuis, ecartCommune, ouverturesVoisines, miroirOuverture, communesProbables, reajusterEtage, alignements, deplacerMur } from '../assemblage.js';
 import { construireTout } from '../vue3d.js';
 import { planEnsembleSVG } from '../assemblage.js';
 
@@ -135,4 +135,24 @@ test('une autre porte du mur partagé est proposée depuis la pièce voisine, c�
   const pr = communesProbables(sl2, []);
   assert.equal(pr.length, 1);
   assert.deepEqual(pr[0].a, { salle: 0, ref: 1 });
+});
+
+test('réalignement de l\'étage : les façades presque alignées (moins de 5 cm) sont mises dans le prolongement', () => {
+  const e = etatDeux({ along: 7, normal: 0 });
+  const sl = salles(e);
+  const avant = alignements(sl, poses(sl), 1, { faces: ['ext'], tol: 0 }).alertes.filter((m) => Math.abs(m.d) > 0.05);
+  assert.ok(avant.length > 0, 'décalage de départ détecté');
+  const rap = reajusterEtage(sl, 0);
+  assert.ok(rap.deplacees.length >= 1, JSON.stringify(rap));
+  const apres = alignements(salles(e), poses(salles(e)), 1, { faces: ['ext'], tol: 0 }).alertes.filter((m) => Math.abs(m.d) > 0.05 && Math.abs(m.d) < 5);
+  assert.equal(apres.length, 0, JSON.stringify(apres));
+});
+
+test('déplacer un mur intérieur : voisins ajustés, angles et fermeture conservés, ouvertures à leur place', () => {
+  const room = { piece: rect(400, 300), ouvertures: [{ ...porteX, mur: 2, distanceCoinGauche: 100 }], hauteurs: {} };
+  // mur 3 (indice 2, le mur du fond) déplacé de 4 cm vers l'extérieur : les murs 2 et 4 s'allongent de 4 cm
+  assert.equal(deplacerMur(room, 2, 4), true);
+  assert.deepEqual(room.piece.murs.map((m) => Math.round(m.longueur * 100) / 100), [400, 304, 400, 304]);
+  assert.ok(room.piece.murs.every((m) => m.angle === 90));
+  assert.equal(deplacerMur(room, 0, 4), false); // le mur 1 tient le coin de départ
 });

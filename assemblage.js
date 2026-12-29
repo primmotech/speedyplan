@@ -226,7 +226,8 @@ function murGlobal(s, pose, i, face) {
 }
 
 /** Murs de la pièce j alignés (à peu près) avec ceux des pièces précédentes : { auto, alertes }. */
-export function alignements(sl, ps, j) {
+export function alignements(sl, ps, j, opt = {}) {
+  const faces = opt.faces || ['int', 'ext'], tol = opt.tol ?? TOLERANCE_ALIGNEMENT;
   const res = { auto: [], alertes: [] };
   const Y = sl[j];
   if (!Y || !ps[j] || !Y.piece.ferme || Y.piece.murs.length < 3) return res;
@@ -236,7 +237,7 @@ export function alignements(sl, ps, j) {
     const X = sl[i];
     if (!ps[i] || !X.piece.ferme || X.piece.murs.length < 3) continue;
     const meilleurs = new Map();
-    for (const face of ['int', 'ext']) {
+    for (const face of faces) {
       for (let wi = 0; wi < X.piece.murs.length; wi++) {
         const A = murGlobal(X, ps[i], wi, face);
         for (let wj = 0; wj < Y.piece.murs.length; wj++) {
@@ -254,7 +255,7 @@ export function alignements(sl, ps, j) {
         }
       }
     }
-    for (const m of meilleurs.values()) (Math.abs(m.d) <= TOLERANCE_ALIGNEMENT ? res.auto : res.alertes).push(m);
+    for (const m of meilleurs.values()) (Math.abs(m.d) <= tol ? res.auto : res.alertes).push(m);
   }
   return res;
 }
@@ -263,9 +264,9 @@ export function alignements(sl, ps, j) {
  * Aligne la pièce j (décalage de son lien) sur les murs dont l'écart est inférieur à la tolérance.
  * Renvoie { decalage (ou null si rien à faire), auto, alertes, conflit }.
  */
-export function aligner(sl, j) {
+export function aligner(sl, j, opt = {}) {
   const ps = poses(sl);
-  const rap = alignements(sl, ps, j);
+  const rap = alignements(sl, ps, j, opt);
   const Y = sl[j];
   if (!Y || !Y.lien || estRefTremie(Y.lien.ouv) || !rap.auto.length) return { ...rap, decalage: null, conflit: false };
   const X = sl[Y.lien.de], ov = X && ouvertureDe(X, Y.lien.ouv);
@@ -291,6 +292,116 @@ export function aligner(sl, j) {
   const decalage = { along: r2(base.along + da), normal: r2(base.normal + dn) };
   Y.lien.decalage = decalage;
   return { ...rap, decalage, applique: { along: r2(da), normal: r2(dn) }, conflit };
+}
+
+// ---------- Réalignement de tout un étage ----------
+export const TOLERANCE_REALIGNEMENT = 5; // cm : on réaligne tous les décalages inférieurs à cette valeur
+
+/** Le mur w de la pièce est-il une façade (rien de l'autre côté, dans l'épaisseur du mur et au-delà) ? */
+function estFacade(sl, ps, polys, et, j, w) {
+  const G = murGlobal(sl[j], ps[j], w, 'int');
+  const m = { x: (G.p.x + G.q.x) / 2, y: (G.p.y + G.q.y) / 2 };
+  const e = epMur(sl[j], w) || 15;
+  for (let t = e + 4; t <= e + 80; t += 8) {
+    const Q = { x: m.x + G.n.x * t, y: m.y + G.n.y * t };
+    for (let k = 0; k < sl.length; k++) if (k !== j && et[k] === et[j] && polys[k] && dansPolygone(Q, polys[k])) return false;
+  }
+  return true;
+}
+
+function dansPolygone(p, poly) {
+  let dedans = false;
+  for (let i = 0, k = poly.length - 1; i < poly.length; k = i++) {
+    const a = poly[i], b = poly[k];
+    if ((a.y > p.y) !== (b.y > p.y) && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) dedans = !dedans;
+  }
+  return dedans;
+}
+
+/**
+ * Déplace le mur w d'une pièce de delta (cm, vers l'extérieur si > 0), parallèlement à lui-même :
+ * ses deux murs voisins s'allongent ou raccourcissent, les angles ne changent pas.
+ * Les ouvertures et les hauteurs variables gardent leur place réelle. false si impossible.
+ */
+export function deplacerMur(room, w, delta) {
+  const murs = room.piece.murs, n = murs.length;
+  if (n < 4 || w < 1 || w > n - 2) return false; // le mur 1 et le dernier tiennent le coin de départ
+  const P = analyser(murs, true).pts.slice(0, n);
+  const at = (k) => P[((k % n) + n) % n];
+  const dir = (k) => { const p = at(k), q = at(k + 1), L = Math.hypot(q.x - p.x, q.y - p.y) || 1; return { x: (q.x - p.x) / L, y: (q.y - p.y) / L }; };
+  const uw = dir(w), out = { x: uw.y, y: -uw.x };
+  const base = { x: at(w).x + out.x * delta, y: at(w).y + out.y * delta };
+  const coupe = (p0, u0) => { // intersection de la droite (p0, u0) avec la droite déplacée du mur w
+    const det = u0.x * uw.y - u0.y * uw.x;
+    if (Math.abs(det) < 1e-3) return null;
+    const t = ((base.x - p0.x) * uw.y - (base.y - p0.y) * uw.x) / det;
+    return { x: p0.x + u0.x * t, y: p0.y + u0.y * t };
+  };
+  const A = coupe(at(w - 1), dir(w - 1)), B = coupe(at(w + 1), dir(w + 1));
+  if (!A || !B) return false;
+  const N = P.map((p) => ({ ...p }));
+  N[w] = A; N[w + 1] = B;
+  const anciens = murs.map((m) => m.longueur);
+  const longs = {};
+  for (const k of [w - 1, w, w + 1]) longs[k] = Math.hypot(N[(k + 1) % n].x - N[k].x, N[(k + 1) % n].y - N[k].y);
+  if (Object.values(longs).some((l) => !(l > 5))) return false;
+  for (const k of Object.keys(longs)) murs[k].longueur = r2(longs[k]);
+  const chk = analyser(murs, true).pts;
+  if (Math.hypot(chk[n].x - chk[0].x, chk[n].y - chk[0].y) > 1) { murs.forEach((m, i) => { m.longueur = anciens[i]; }); return false; }
+  // Les ouvertures et hauteurs mesurées depuis le coin gauche d'un mur dont le coin de départ a bougé gardent leur place réelle.
+  for (const k of [w, w + 1]) {
+    const s = (N[k].x - P[k].x) * dir(k).x + (N[k].y - P[k].y) * dir(k).y;
+    if (Math.abs(s) < 1e-6) continue;
+    for (const o of room.ouvertures || []) if (o.mur === k && o.distanceCoinGauche != null) o.distanceCoinGauche = r2(Math.max(0, o.distanceCoinGauche - s));
+    const h = room.hauteurs && room.hauteurs[k];
+    if (h && h.constante === false) for (const p of h.points || []) if (p.x != null) p.x = r2(Math.max(0, p.x - s));
+  }
+  return true;
+}
+
+/**
+ * Réaligne tout un étage. 1) on déplace les pièces pour que les façades prolongées coïncident ;
+ * 2) on déplace ensuite les murs intérieurs (en changeant les distances intérieures des pièces) pour que ceux qui se prolongent coïncident.
+ * Tous les écarts de moins de tol cm. Modifie sl (les liens et les murs des pièces). Renvoie un rapport.
+ */
+export function reajusterEtage(sl, niveau, tol = TOLERANCE_REALIGNEMENT) {
+  const rap = { deplacees: [], murs: [], impossibles: [], conflits: 0 };
+  const et = etagesSalles(sl);
+  const idx = sl.map((_, j) => j).filter((j) => et[j] === niveau);
+  for (let tour = 0; tour < 2; tour++) {
+    for (const j of idx) {
+      const Y = sl[j];
+      if (!Y.lien || estRefTremie(Y.lien.ouv)) continue;
+      const r = aligner(sl, j, { faces: ['ext'], tol });
+      if (r.conflit && tour === 1) rap.conflits++;
+      if (r.applique && (Math.abs(r.applique.along) > 0.05 || Math.abs(r.applique.normal) > 0.05)) rap.deplacees.push({ piece: j, ...r.applique });
+    }
+  }
+  const vus = new Set();
+  for (let tour = 0; tour < 12; tour++) {
+    let change = false;
+    for (const j of idx) {
+      const ps = poses(sl);
+      const polys = polygones(sl, ps);
+      if (!ps[j]) continue;
+      const m = alignements(sl, ps, j, { faces: ['int'], tol }).auto.find((x) => Math.abs(x.d) > 0.05 && !vus.has(`${x.piece}:${x.murA}:${j}:${x.murB}`));
+      if (!m) continue;
+      const cle = `${m.piece}:${m.murA}:${j}:${m.murB}`;
+      vus.add(cle);
+      const options = [
+        { salle: j, mur: m.murB, delta: (m.v.x * murGlobal(sl[j], ps[j], m.murB, 'int').n.x + m.v.y * murGlobal(sl[j], ps[j], m.murB, 'int').n.y) },
+        { salle: m.piece, mur: m.murA, delta: m.d },
+      ];
+      let fait = false;
+      for (const o of options) {
+        if (estFacade(sl, ps, polys, et, o.salle, o.mur)) continue; // on ne touche pas aux façades
+        if (deplacerMur(sl[o.salle], o.mur, o.delta)) { rap.murs.push({ piece: o.salle, mur: o.mur, delta: r2(o.delta) }); fait = change = true; break; }
+      }
+      if (!fait) rap.impossibles.push({ pieceA: m.piece, murA: m.murA, pieceB: j, murB: m.murB, d: r2(m.d) });
+    }
+    if (!change) break;
+  }
+  return rap;
 }
 
 /** Ouvertures qu'on peut choisir pour relier une nouvelle pièce : portes et ouvertures libres, pas déjà reliées, pas une porte d'entrée. */
