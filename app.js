@@ -96,7 +96,7 @@ function ecrire(chemin, v) {
   ks.reduce((o, k) => o[k], etat)[dernier] = v;
 }
 const nombre = (txt) => {
-  const t = String(txt).replace(',', '.').trim();
+  const t = String(txt).replace(',', '.').replace(/[−–—]/g, '-').trim();
   if (t === '') return null;
   const v = parseFloat(t);
   return Number.isFinite(v) ? v : null;
@@ -193,17 +193,17 @@ function etapeTypeEntree() {
     if (p.type !== t) {
       p.type = t;
       p.mode = t === 'porte' ? 'battante' : t === 'fenetre' ? 'fixe' : null;
-      if (t !== 'fenetre') p.allege = null;
+      if (t === 'porte') p.allege = null;
     }
     sauver();
     aller(etat.etape + 1);
   }));
 }
 
-/** Hauteur d'allège de l'ouverture d'entrée, quand c'est une fenêtre. */
+/** Hauteur d'allège de l'ouverture d'entrée (fenêtre ou ouverture sans porte). */
 function etapeAllegeEntree() {
   ecranMesure({
-    aide: 'Mesurez la hauteur d\'allège : du sol au bas de la fenêtre.',
+    aide: `Mesurez la hauteur d'allège : du sol au bas ${entreeNom().de} (0 si elle descend jusqu'au sol).`,
     dessin: () => porteFace('hauteur', porte(), ctxMur(0, 'entree')),
     corps: champ('Hauteur d\'allège (cm)', 'entree.porte.allege', 'num plein'),
   });
@@ -219,7 +219,7 @@ const ETAPES_BASE = [
   { t: 'Épaisseur du mur', f: etapeEpaisseur },
   { t: 'Position de la porte', f: () => etapePorteMesure('distance', `Du coin gauche au bord gauche ${entreeNom().de} (cm)`, 'entree.porte.distanceCoinGauche', `À l'intérieur, face à ${entreeNom().la} : le coin gauche est celui que vous avez à votre main gauche. C\'est aussi le coin où vous finirez la mesure.`) },
   { t: 'Largeur de la porte', f: () => etapePorteMesure('largeur', `Largeur ${entreeNom().de} (cm)`, 'entree.porte.largeur', `Mesurez la largeur ${entreeNom().de}, cadre compris ou non, comme vous le souhaitez, mais toujours pareil.`) },
-  { t: 'Hauteur de la porte', f: () => etapePorteMesure('hauteur', `Hauteur ${entreeNom().de} (cm)`, 'entree.porte.hauteur', typeEntree() === 'fenetre' ? 'Mesurez la hauteur de la fenêtre : du bas au haut du cadre.' : `Mesurez la hauteur ${entreeNom().de}, du sol au haut du cadre.`) },
+  { t: 'Hauteur de la porte', f: () => etapeHauteurOuv(porte(), 'entree.porte', () => porteFace('hauteur', porte(), ctxMur(0, 'entree')), typeEntree() === 'porte' ? `Mesurez la hauteur ${entreeNom().de}, du sol au haut du cadre.` : `Mesurez la hauteur ${entreeNom().de} : du bas au haut du cadre.`, 0) },
   { t: 'Allège', f: etapeAllegeEntree },
   { t: 'Vitrage', f: etapeVitrage },
   { t: 'Ouverture', f: etapeOuverture },
@@ -229,28 +229,19 @@ const ETAPES_BASE = [
 /** Marche entre la pièce précédente et celle-ci : montante (le sol monte) ou descendante, 0 = de plain-pied. */
 function etapeSeuilPassage() {
   const L = etat.lien;
-  if (L.sens == null) {
+  if (L.seuil == null || L.sens == null) {
     // Par la porte d'entrée, vers l'extérieur : le sol est plus bas de la hauteur du seuil de la porte.
     const dehors = L.ouv === 'entree' && etat.seuil && etat.seuil.hauteur > 0;
-    L.sens = dehors ? 'descendante' : 'montante';
-    L.seuilAbs = dehors ? etat.seuil.hauteur : 0;
-    L.seuil = dehors ? -etat.seuil.hauteur : 0;
+    L.seuil = dehors ? -etat.seuil.hauteur : (L.seuil || 0);
+    L.sens = 1; // marqueur : valeur initiale déjà posée
     sauver();
   }
-  const maj = () => {
-    const a = Math.abs(L.seuilAbs || 0);
-    L.seuilAbs = a;
-    L.seuil = a > 0 ? (L.sens === 'descendante' ? -a : a) : 0;
-    sauver();
-  };
   const parent = nomSalle(salles(etat)[L.de], L.de);
   ecranMesure({
     sansCadre: true,
-    aide: `En passant de « ${esc(parent)} » à la nouvelle pièce, y a-t-il une marche ? Montante : le sol de la nouvelle pièce est plus haut. Descendante : il est plus bas. 0 : de plain-pied.`,
+    aide: `En passant de « ${esc(parent)} » à la nouvelle pièce, y a-t-il une marche ? Valeur positive : le sol de la nouvelle pièce est plus haut (marche montante). Valeur négative : il est plus bas (marche descendante). 0 : de plain-pied.`,
     dessin: () => seuilPassage(L.seuil || 0, esc(parent)),
-    corps: `<div class="choix" style="margin-bottom:12px">${bouton('lien.sens', 'montante', 'Marche montante')}${bouton('lien.sens', 'descendante', 'Marche descendante')}</div>
-      <div class="carte">${champ('Hauteur de la marche (cm)', 'lien.seuilAbs', 'num plein')}</div>`,
-    apres: maj,
+    corps: `<div class="carte"><div class="plein"><label>Hauteur de la marche (cm) : + montante, − descendante</label><input data-k="lien.seuil" data-num inputmode="text" type="text" autocomplete="off" placeholder="ex. 15 (monte) ou -15 (descend)"></div></div>`,
   });
 }
 
@@ -296,7 +287,7 @@ function parcours() {
   let P = etat.lien ? (estRefTremie(etat.lien.ouv) ? ETAPES_ETAGE() : ETAPES_SUITE()).slice() : ETAPES_BASE.slice();
   if (!etat.lien) { // les écrans qui dépendent du type de l'ouverture d'entrée
     const ty = typeEntree();
-    P = P.filter((e) => !(e.t === 'Allège' && ty !== 'fenetre') && !(e.t === 'Vitrage' && ty !== 'porte') && !(e.t === 'Ouverture' && ty !== 'porte'));
+    P = P.filter((e) => !(e.t === 'Allège' && ty === 'porte') && !(e.t === 'Vitrage' && ty !== 'porte') && !(e.t === 'Ouverture' && ty !== 'porte'));
   }
   const n = etat.piece.murs.length;
   if (!etat.piece.ferme || n < 3) return P;
@@ -350,7 +341,7 @@ function barre() {
   bt.hidden = P[i].t === 'Vue 3D' || !salles(etat).some((s) => s.piece.ferme && s.piece.murs.length >= 3);
   bt.textContent = en3d ? '✕ Fermer' : '3D';
   const b2 = $('#b2d');
-  b2.hidden = bt.hidden && !en3d || !P.some((e) => e.t === 'Pièces') || (P[i].t === 'Pièces' && !en3d);
+  b2.hidden = en3d || bt.hidden || !P.some((e) => e.t === 'Pièces') || P[i].t === 'Pièces'; // en 3D, « Plan 2D » est déjà dans la vue : un seul bouton en haut (Fermer)
   $('#prec').disabled = i === 0;
   $('#suiv').disabled = i === P.length - 1;
   document.documentElement.style.setProperty('--hh', `${$('header').offsetHeight}px`);
@@ -1008,6 +999,78 @@ function etapeOuvMesure(o, mesure, label, k, aide) {
   });
 }
 
+/**
+ * Hauteur d'une ouverture : constante, ou variable (dessus en pente sous un toit : points {x depuis le bord gauche de l'ouverture, h}).
+ * base : chemin de l'ouverture dans la fiche ('ouvertures.2' ou 'entree.porte').
+ */
+function etapeHauteurOuv(o, base, dessin, aide, mur) {
+  if (o.hauteurConstante == null) o.hauteurConstante = true;
+  if (!Array.isArray(o.points)) o.points = [];
+  const W = o.largeur > 0 ? o.largeur : 90;
+  const ch = (k) => `${base}.${k}`;
+  const r1 = (n) => Math.round(n * 10) / 10;
+  app.innerHTML = `
+    <div class="duo"><div class="plan" id="mini"></div><div class="plan" id="dessin"></div></div>
+    <p class="aide">${aide} La hauteur est-elle la même sur toute la largeur (${fmt(W)} cm) ?</p>
+    <div class="choix" style="margin-bottom:12px">${bouton(ch('hauteurConstante'), 'true', 'Hauteur constante')}${bouton(ch('hauteurConstante'), 'false', 'Hauteur variable')}</div>
+    <div id="gConst" class="carte">${champ('Hauteur (cm)', ch('hauteur'), 'num plein')}</div>
+    <div id="gVar" hidden>
+      <div class="carte">
+        <p class="aide">Mesurez la hauteur de l'ouverture à chaque point où elle change, depuis son bord gauche. Insérez les points intermédiaires avec le « ＋ ».</p>
+        <div class="entete-mur"><span></span><span>Distance du bord gauche (cm)</span><span>Hauteur (cm)</span><span></span></div>
+        <div id="lignesH"></div>
+      </div>
+    </div>`;
+  const variable = () => o.hauteurConstante === false;
+  const maj = () => {
+    $('#gConst').hidden = variable();
+    $('#gVar').hidden = !variable();
+    if (variable()) { const v = o.points.filter((p) => p.h > 0).map((p) => p.h); if (v.length) o.hauteur = Math.max(...v); sauver(); }
+    $('#mini').innerHTML = planSVG(etat, mur != null ? { murActif: mur } : {});
+    $('#dessin').innerHTML = dessin();
+  };
+  const lignes = () => {
+    o.points.sort((x, y) => x.x - y.x);
+    const P = o.points;
+    const plus = (k) => `<button type="button" class="sec plus-point" data-plus="${k}" title="Insérer un point ici" aria-label="Insérer un point ici">＋</button>`;
+    $('#lignesH').innerHTML = (P.length && P[0].x > 0.01 ? plus(0) : '') + P.map((p, k) => `
+      <div class="mur" data-k="${k}">
+        <b>${k + 1}</b>
+        <input data-champ="x" type="text" inputmode="decimal" value="${p.x}">
+        <input data-champ="h" type="text" inputmode="decimal" value="${p.h}">
+        <button type="button" class="danger" data-sup title="Supprimer ce point">✕</button>
+      </div>${k < P.length - 1 ? plus(k + 1) : (p.x < W - 0.01 ? plus(k + 1) : '')}`).join('');
+    $('#lignesH').querySelectorAll('.mur').forEach((ligne) => {
+      const k = +ligne.dataset.k;
+      ligne.querySelectorAll('input').forEach((inp) => {
+        inp.addEventListener('input', () => { o.points[k][inp.dataset.champ] = nombre(inp.value) ?? 0; sauver(); maj(); });
+        inp.addEventListener('change', () => { if (o.points.some((p, m) => m && p.x < o.points[m - 1].x)) lignes(); });
+      });
+      ligne.querySelector('[data-sup]').addEventListener('click', () => { o.points.splice(k, 1); sauver(); lignes(); maj(); });
+    });
+    $('#lignesH').querySelectorAll('[data-plus]').forEach((b) => b.addEventListener('click', () => {
+      const k = +b.dataset.plus, av = P[k - 1], ap = P[k];
+      let x, hh;
+      if (av && ap) { x = r1((av.x + ap.x) / 2); hh = r1((av.h + ap.h) / 2); } else if (ap) { x = 0; hh = ap.h; } else { x = W; hh = av.h; }
+      P.splice(k, 0, { x, h: hh });
+      sauver(); lignes(); maj();
+      const cx = $('#lignesH').querySelector(`.mur[data-k="${k}"] input[data-champ="x"]`);
+      if (cx) { cx.focus(); cx.select(); }
+    }));
+  };
+  const prerempli = () => {
+    if (variable() && !o.points.length) {
+      const v = o.hauteur > 0 ? o.hauteur : 210;
+      o.points = [{ x: 0, h: v }, { x: W, h: v }];
+      sauver(); lignes();
+    }
+  };
+  lier(app, () => { prerempli(); maj(); });
+  prerempli(); lignes(); maj();
+  app.querySelectorAll('#gConst input').forEach((inp) => inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); aller(etat.etape + 1); } }));
+  if (!variable()) $('#gConst input').focus();
+}
+
 function etapeVitrageOuv(o) {
   ecranMesure({
     aide: 'La porte est-elle vitrée ? Touchez ce qui est vitré.',
@@ -1076,11 +1139,11 @@ function etapesOuverture(o, i, j, total) {
   const nom = o.type === 'fenetre' ? 'la fenêtre' : o.type === 'porte' ? 'la porte' : 'l\'ouverture';
   E.push({ t: `${pre} · épaisseur`, f: () => etapeEpaisseurOuv(o) });
   E.push({ t: `${pre} · position`, f: () => etapeOuvMesure(o, 'distance', 'Du coin gauche au bord gauche (cm)', 'distanceCoinGauche', `Face au mur ${i + 1}, à l'intérieur : le coin gauche est celui qui touche le mur précédent (le mur ${((i + etat.piece.murs.length - 1) % etat.piece.murs.length) + 1}).`) });
-  if (o.type === 'fenetre') {
-    E.push({ t: `${pre} · allège`, f: () => etapeOuvMesure(o, 'allege', 'Hauteur d\'allège (cm)', 'allege', 'Mesurez la hauteur d\'allège : du sol au bas de la fenêtre.') });
+  if (o.type !== 'porte') {
+    E.push({ t: `${pre} · allège`, f: () => etapeOuvMesure(o, 'allege', 'Hauteur d\'allège (cm)', 'allege', `Mesurez la hauteur d'allège : du sol au bas de ${o.type === 'fenetre' ? 'la fenêtre' : 'l\'ouverture'} (0 si elle descend jusqu'au sol).`) });
   }
   E.push({ t: `${pre} · largeur`, f: () => etapeOuvMesure(o, 'largeur', 'Largeur (cm)', 'largeur', `Mesurez la largeur de ${nom}.`) });
-  E.push({ t: `${pre} · hauteur`, f: () => etapeOuvMesure(o, 'hauteur', 'Hauteur (cm)', 'hauteur', `Mesurez la hauteur de ${nom}.`) });
+  E.push({ t: `${pre} · hauteur`, f: () => etapeHauteurOuv(o, `ouvertures.${etat.ouvertures.indexOf(o)}`, () => ouvFace('hauteur', { ...o, num: etat.ouvertures.filter((x) => x.mur === o.mur).indexOf(o) + 1 }, ctxMur(o.mur, o)), `Mesurez la hauteur de ${nom}.`, o.mur) });
   if (o.type === 'porte') E.push({ t: `${pre} · vitrage`, f: () => etapeVitrageOuv(o) });
   if (o.type !== 'ouverture') E.push({ t: `${pre} · ouverture`, f: () => etapeModeOuv(o) });
   return E;

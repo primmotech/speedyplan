@@ -6,6 +6,15 @@ import { salles, poses, vue, appliquer, etagesSalles } from './assemblage.js';
 import { geometrieEscalier, hauteurAFranchir } from './escalier.js';
 import { polygoneTremie, polygoneTremieEtage, estRefTremie, indexTremie, refTremie } from './tremie.js';
 
+/** Hauteur (interpolée) d'une liste de points {x, h} triés. */
+const interp = (P, s) => {
+  if (s <= P[0].x) return P[0].h;
+  const d = P[P.length - 1];
+  if (s >= d.x) return d.h;
+  for (let i = 1; i < P.length; i++) { const a = P[i - 1], b = P[i]; if (s <= b.x) return b.x === a.x ? b.h : a.h + ((b.h - a.h) * (s - a.x)) / (b.x - a.x); }
+  return d.h;
+};
+
 const DEF = { porte: { h: 215, allege: 0 }, ouverture: { h: 215, allege: 0 }, fenetre: { h: 110, allege: 90 } };
 const HBASE = 250;
 
@@ -64,13 +73,16 @@ export function construire(etat) {
     const mine = ouvs.filter((x) => x.mur === i).map(({ o }) => {
       const d = DEF[o.type || 'porte'];
       const s0 = Math.max(0.5, o.distanceCoinGauche), s1 = Math.min(L - 0.5, o.distanceCoinGauche + o.largeur);
-      const z0 = (o.type || 'porte') === 'fenetre' ? (o.allege != null && o.allege >= 0 ? o.allege : d.allege) : 0;
-      const hh = o.hauteur > 0 ? o.hauteur : d.h;
-      return { o, s0, s1, z0, z1: z0 + hh };
+      const z0 = (o.type || 'porte') !== 'porte' ? (o.allege != null && o.allege >= 0 ? o.allege : d.allege) : 0;
+      const pts = o.hauteurConstante === false && Array.isArray(o.points) ? o.points.filter((p) => p.x != null && p.h > 0).map((p) => ({ x: o.distanceCoinGauche + p.x, h: p.h })).sort((a, b) => a.x - b.x) : null;
+      const variable = pts && pts.length >= 2;
+      const hh = variable ? Math.max(...pts.map((p) => p.h)) : (o.hauteur > 0 ? o.hauteur : d.h);
+      const topAt = (s) => z0 + (variable ? interp(pts, s) : hh);
+      return { o, s0, s1, z0, z1: z0 + hh, pts: variable ? pts : null, topAt };
     }).filter((x) => x.s1 - x.s0 > 1);
     const cuts = new Set([0, L]);
     for (const b of bps) if (b > 0 && b < L) cuts.add(b);
-    for (const x of mine) { cuts.add(x.s0); cuts.add(x.s1); }
+    for (const x of mine) { cuts.add(x.s0); cuts.add(x.s1); if (x.pts) for (const p of x.pts) if (p.x > x.s0 && p.x < x.s1) cuts.add(p.x); }
     const xs = [...cuts].sort((a, b) => a - b);
 
     for (let k = 1; k < xs.length; k++) {
@@ -89,14 +101,28 @@ export function construire(etat) {
       if (!ov) quad(0, 0, topA, topB, true);
       else {
         if (ov.z0 > 0.5) quad(0, 0, Math.min(ov.z0, topA), Math.min(ov.z0, topB), false);
-        const zt = ov.z1;
-        if (Math.max(topA, topB) > zt + 0.5) quad(zt, zt, Math.max(topA, zt), Math.max(topB, zt), true);
-        else if (zt >= Math.min(topA, topB)) {
-          // l'ouverture monte jusqu'au dessus du mur : pas de linteau, pas de dessus ici
-        }
+        const zta = ov.topAt(xa + 0.001), ztb = ov.topAt(xb - 0.001);
+        if (Math.max(topA - zta, topB - ztb) > 0.5) quad(zta, ztb, Math.max(topA, zta), Math.max(topB, ztb), true);
+        // sinon l'ouverture monte jusqu'au dessus du mur : pas de linteau, pas de dessus ici
       }
     }
     for (const x of mine) {
+      if (x.pts) { // dessus en pente : une bande par tronçon
+        const rv = (a, b, c, d) => faces.push({ mur: i, kind: 'reveal', pts: [a, b, c, d] });
+        const ty = x.o.type || 'porte';
+        const zA = Math.min(x.topAt(x.s0 + 0.001), H(x.s0 + 0.001)), zB = Math.min(x.topAt(x.s1 - 0.001), H(x.s1 - 0.001)), zb = x.z0;
+        rv(I(x.s0, zb), I(x.s0, zA), O(x.s0, zA), O(x.s0, zb));
+        rv(I(x.s1, zb), I(x.s1, zB), O(x.s1, zB), O(x.s1, zb));
+        if (zb > 0.5) rv(I(x.s0, zb), I(x.s1, zb), O(x.s1, zb), O(x.s0, zb));
+        const ss = xs.filter((v) => v >= x.s0 - 0.001 && v <= x.s1 + 0.001);
+        for (let q = 1; q < ss.length; q++) {
+          const a = ss[q - 1], b = ss[q];
+          const za = Math.min(x.topAt(a + 0.001), H(a + 0.001)), zbb = Math.min(x.topAt(b - 0.001), H(b - 0.001));
+          rv(I(a, za), I(b, zbb), O(b, zbb), O(a, za));
+          if (ty !== 'ouverture') faces.push({ mur: i, kind: ty === 'fenetre' ? 'glass' : 'door', pts: [M(a, zb), M(b, zb), M(b, zbb), M(a, za)] });
+        }
+        continue;
+      }
       const top = Math.min(H(x.s0), H(x.s1));
       const z1 = Math.min(x.z1, top), z0 = Math.min(x.z0, z1);
       const rev = (a, b, c, d) => faces.push({ mur: i, kind: 'reveal', pts: [a, b, c, d] });

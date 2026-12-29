@@ -690,6 +690,7 @@ const inv = (v) => (v === 'gauche' ? 'droite' : v === 'droite' ? 'gauche' : v ==
 export function miroirOuverture(o, mur, distanceCoinGauche) {
   return {
     mur, type: o.type, mode: o.mode ?? null, epaisseur: o.epaisseur ?? null, largeur: o.largeur, hauteur: o.hauteur ?? null, allege: o.allege ?? null,
+    ...(o.hauteurConstante === false ? { hauteurConstante: false, points: (o.points || []).map((p) => ({ x: p.x, h: p.h })).reverse().map((p) => ({ x: r2((o.largeur || 0) - p.x), h: p.h })) } : {}),
     distanceCoinGauche, vitreHaut: !!o.vitreHaut, vitreBas: !!o.vitreBas, ouverture: inv(o.ouverture || 'interieur'), charniere: inv(o.charniere || 'gauche'), coulisse: inv(o.coulisse || 'gauche'),
   };
 }
@@ -747,7 +748,8 @@ export function entreeDepuis(o, epaisseur) {
   return {
     epaisseurMur: epaisseur ?? o.epaisseur ?? null,
     porte: {
-      largeur: o.largeur, hauteur: o.hauteur, vitreHaut: !!o.vitreHaut, vitreBas: !!o.vitreBas,
+      largeur: o.largeur, hauteur: o.hauteur, allege: o.allege ?? null, vitreHaut: !!o.vitreHaut, vitreBas: !!o.vitreBas,
+      ...(o.hauteurConstante === false ? { hauteurConstante: false, points: (o.points || []).map((p) => ({ x: r2((o.largeur || 0) - p.x), h: p.h })).reverse() } : {}),
       ouverture: inv(o.ouverture || 'interieur'), charniere: inv(o.charniere || 'gauche'),
       distanceCoinGauche: null, type: o.type, mode: o.mode || (o.type === 'porte' ? 'battante' : null),
       coulisse: inv(o.coulisse),

@@ -36,13 +36,24 @@ const DEF = {
   fenetre: { largeur: 120, hauteur: 110, allege: 90 },
 };
 
+/** Hauteur d'ouverture variable (dessus en pente) : points {x depuis le bord gauche de l'ouverture, h}. */
+export const ouvVariable = (o) => o && o.hauteurConstante === false && Array.isArray(o.points) && o.points.filter((p) => p.x != null && p.h > 0).length >= 2;
+function hauteurOuvEn(o, x) {
+  const P = o.points.filter((p) => p.x != null && p.h > 0).sort((a, b) => a.x - b.x);
+  if (x <= P[0].x) return P[0].h;
+  const dern = P[P.length - 1];
+  if (x >= dern.x) return dern.h;
+  for (let i = 1; i < P.length; i++) { const a = P[i - 1], b = P[i]; if (x <= b.x) return b.x === a.x ? b.h : a.h + ((b.h - a.h) * (x - a.x)) / (b.x - a.x); }
+  return dern.h;
+}
+
 /** Dimensions d'une ouverture, avec des valeurs courantes tant qu'elles ne sont pas mesurées. */
 function dimsOuv(o) {
   const d = DEF[o.type || 'porte'];
   return {
     w: o.largeur > 0 ? o.largeur : d.largeur,
-    h: o.hauteur > 0 ? o.hauteur : d.hauteur,
-    allege: (o.type || 'porte') === 'fenetre' ? (o.allege != null && o.allege >= 0 ? o.allege : d.allege) : 0,
+    h: ouvVariable(o) ? Math.max(...o.points.filter((p) => p.h > 0).map((p) => p.h)) : o.hauteur > 0 ? o.hauteur : d.hauteur,
+    allege: (o.type || 'porte') !== 'porte' ? (o.allege != null && o.allege >= 0 ? o.allege : d.allege) : 0,
   };
 }
 
@@ -52,11 +63,19 @@ function symbole(o, x0, w, yTop, yBot, k) {
   const col = COUL[type];
   const h = yBot - yTop;
   const g = Math.min(w, h) * 0.07;
+  // dessus en pente : contour polygonal
+  let vp = null;
+  if (ouvVariable(o)) {
+    const xsP = [...new Set([0, w, ...o.points.filter((p) => p.x > 0 && p.x < w).map((p) => p.x)])].sort((a, b) => a - b);
+    vp = xsP.map((x) => `${r(x0 + x)},${r(yBot - hauteurOuvEn(o, x))}`);
+  }
+  const contour = vp ? `${r(x0)},${r(yBot)} ${r(x0 + w)},${r(yBot)} ${vp.slice().reverse().join(' ')}` : null;
   const vitre = (x, ww, yy, hh, actif) => `<rect x="${r(x)}" y="${r(yy)}" width="${r(ww)}" height="${r(hh)}" fill="${actif ? C.verre : 'none'}" stroke="${actif ? C.mur : C.doux}" stroke-width="2" ${actif ? '' : 'stroke-dasharray="4 4" opacity=".55"'}/>`;
-  if (type === 'ouverture') return `<rect x="${r(x0)}" y="${r(yTop)}" width="${r(w)}" height="${r(h)}" fill="${C.fond}" stroke="${col}" stroke-width="3" stroke-dasharray="7 5"/>`;
-  let s = `<rect x="${r(x0)}" y="${r(yTop)}" width="${r(w)}" height="${r(h)}" fill="${C.fond}" stroke="${col}" stroke-width="4"/>`;
+  if (type === 'ouverture') return contour ? `<polygon points="${contour}" fill="${C.fond}" stroke="${col}" stroke-width="3" stroke-dasharray="7 5" stroke-linejoin="round"/>` : `<rect x="${r(x0)}" y="${r(yTop)}" width="${r(w)}" height="${r(h)}" fill="${C.fond}" stroke="${col}" stroke-width="3" stroke-dasharray="7 5"/>`;
+  let s = contour ? `<polygon points="${contour}" fill="${C.fond}" stroke="${col}" stroke-width="4" stroke-linejoin="round"/>` : `<rect x="${r(x0)}" y="${r(yTop)}" width="${r(w)}" height="${r(h)}" fill="${C.fond}" stroke="${col}" stroke-width="4"/>`;
   if (type === 'fenetre') {
-    s += `<rect x="${r(x0 + g)}" y="${r(yTop + g)}" width="${r(w - 2 * g)}" height="${r(h - 2 * g)}" fill="${C.verre}" stroke="${col}" stroke-width="1.5"/>`;
+    if (contour) { const cx = x0 + w / 2, cy = (yTop + yBot) / 2; s += `<polygon points="${contour}" transform="translate(${r(cx)} ${r(cy)}) scale(.86) translate(${r(-cx)} ${r(-cy)})" fill="${C.verre}" stroke="${col}" stroke-width="1.5"/>`; }
+    else s += `<rect x="${r(x0 + g)}" y="${r(yTop + g)}" width="${r(w - 2 * g)}" height="${r(h - 2 * g)}" fill="${C.verre}" stroke="${col}" stroke-width="1.5"/>`;
     const mode = o.mode || 'fixe';
     const ym = (yTop + yBot) / 2;
     if (mode === 'double') {

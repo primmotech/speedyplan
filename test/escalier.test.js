@@ -172,3 +172,18 @@ test('raccorder les hauteurs : les pentes se prolongent d\'un mur à l\'autre, l
   assert.ok(r2.ressauts.some((x) => x.murB === 1 || x.murA === 1));
   assert.equal(st2.hauteurs[1].valeur, 247);
 });
+
+import { murFace } from '../dessins.js';
+test('ouverture à hauteur variable (dessus en pente) : dessin et 3D', () => {
+  const st = ficheMezzanine();
+  st.ouvertures = [{ mur: 5, type: 'fenetre', mode: 'fixe', epaisseur: 32, largeur: 200, hauteur: 150, allege: 50, distanceCoinGauche: 100, hauteurConstante: false, points: [{ x: 0, h: 100 }, { x: 100, h: 150 }, { x: 200, h: 120 }] }, { mur: 4, type: 'ouverture', largeur: 100, hauteur: 200, allege: 30, distanceCoinGauche: 50, epaisseur: 32 }];
+  st.nbOuv = { 5: 1, 4: 1 };
+  const m = construireTout(st);
+  assert.ok(m);
+  const glass = m.faces.filter((f) => f.kind === 'glass');
+  assert.ok(glass.length >= 2, 'une bande de vitre par tronçon');
+  assert.ok(m.faces.every((f) => f.pts.every((p) => Number.isFinite(p.x + p.y + p.z))));
+  const o = st.ouvertures[0];
+  const svg = murFace({ longueur: 611, ouvs: [], courant: o, mesure: 'hauteur', hauteur: 250, titre: 'Mur 6' });
+  assert.ok(svg.includes('<polygon'), 'contour polygonal');
+});
