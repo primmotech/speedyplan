@@ -4,7 +4,7 @@ import {
 import { planSVG, seuilSVG, legende, fmt } from './plan.js';
 import { construireTout, dessiner } from './vue3d.js';
 import { nouvelleTremie, origineTremie, refTremie, estRefTremie, indexTremie, polygoneTremieEtage } from './tremie.js';
-import { nouvelEscalier, ajusterJonctions, texteEscalier, valeursEscalier, geometrieEscalier, hauteurAFranchir } from './escalier.js';
+import { nouvelEscalier, ajusterJonctions, texteEscalier, emprise, GIRON_DEFAUT, valeursEscalier, geometrieEscalier, hauteurAFranchir } from './escalier.js';
 import { planTremieSVG, planDepartSVG } from './plantremie.js';
 import { salles, poses, etagesSalles, ecartCommune, ouverturesVoisines, miroirOuverture, communesProbables, reajusterEtage, alignerSurDessous, raccorderHauteurs, TOLERANCE_REALIGNEMENT, nomSalle, ouvertureDe, rotationDeg, aligner, chevauchements, corriger, ouvertureLibres, entreeDepuis, texteDecalage, planEnsembleSVG } from './assemblage.js';
 import { porteFace, murEpaisseur, porteOuverture, boussole, ouvFace, seuilPassage, murFace, ouvertureHaut, murVide, murOuvertures, pictogramme } from './dessins.js';
@@ -1413,7 +1413,20 @@ const geomEscalier = (k) => {
 };
 const resumeEscalier = (k) => {
   const g = geomEscalier(k);
-  return g ? `<p class="resume centre">Hauteur à franchir : <b>${fmt(g.hauteur)} cm</b> · <b>${g.nbMarches}</b> marches + palier(s) · contremarche calculée : <b>${fmt(g.contremarche)} cm</b></p>` : '';
+  if (!g) return '';
+  const t = etat.tremies[k], es = escalierDe(t);
+  let html = `<p class="resume centre">Hauteur à franchir : <b>${fmt(g.hauteur)} cm</b> · <b>${g.nbMarches}</b> marches + palier(s) · contremarche calculée : <b>${fmt(g.contremarche)} cm</b></p>`;
+  const sans = es.volees.map((v, j) => (v.marches > 0 && !(v.longueur > 0) ? j + 1 : 0)).filter(Boolean);
+  if (sans.length) html += `<p class="aide centre">Longueur non donnée pour la volée ${sans.join(', ')} : le dessin suppose ${GIRON_DEFAUT} cm par marche. Mesurez-la pour un dessin exact.</p>`;
+  const em = emprise(etat, t, es);
+  if (em && !em.entre) {
+    const d = em.debord, L = [];
+    if (d.debut >= 1) L.push(`${fmt(d.debut)} cm au-delà du début du côté d'arrivée`);
+    if (d.fin >= 1) L.push(`${fmt(d.fin)} cm au-delà de la fin du côté d'arrivée`);
+    if (d.fond >= 1) L.push(`${fmt(d.fond)} cm au-delà du fond de la trémie`);
+    html += `<p class="danger-t centre" style="margin:8px 0">L'escalier dépasse de la trémie : ${L.join(', ')}. Vérifiez la longueur des volées, la largeur ou la position.</p>`;
+  }
+  return html;
 };
 function ecranEscalier(k, { aide, focus, corps, mode = 'escalier', apres }) {
   const t = etat.tremies[k];
@@ -1460,8 +1473,22 @@ function etapeEscalierArrivee(k) {
   ecranEscalier(k, {
     aide: `Touchez le côté de la trémie par lequel l'escalier arrive à ${t.sens === 'sol' ? 'ce niveau (en haut de l\'escalier)' : 'l\'étage (en haut de l\'escalier)'}. Ensuite, si l'escalier n'est pas centré sur ce côté, donnez le décalage (positif vers la fin du côté, négatif vers le début).`,
     mode: 'cote',
-    corps: champ('Décalage de l\'axe par rapport au milieu du côté (cm, 0 = centré)', `tremies.${k}.escalier.decalage`, 'num plein'),
+    corps: `<p class="aide" style="margin-top:0">Où se trouve l'escalier le long de ce côté ?</p>
+      <div class="lignes" style="margin-bottom:10px"><button type="button" class="sec" data-place="debut">Contre le début du côté</button><button type="button" class="sec" data-place="centre">Centré</button><button type="button" class="sec" data-place="fin">Contre la fin du côté</button></div>
+      ${champ('Ou décalage précis de l\'axe par rapport au milieu du côté (cm, 0 = centré, + vers la fin du côté)', `tremies.${k}.escalier.decalage`, 'num plein')}`,
   });
+  const placer = (mode) => {
+    const em = emprise(etat, t, es);
+    if (!em) return;
+    const [a0, a1] = em.u, [t0, t1] = em.tr.u;
+    es.decalage = Math.round(((es.decalage || 0) + (mode === 'debut' ? t0 - a0 : mode === 'fin' ? t1 - a1 : (t0 + t1) / 2 - (a0 + a1) / 2)) * 10) / 10;
+    sauver();
+    const ch = $('[data-k="tremies.' + k + '.escalier.decalage"]');
+    if (ch) ch.value = es.decalage;
+    $('#dessin').innerHTML = planTremieSVG(etat, t, 'cote', { escalier: geomEscalier(k) });
+    $('#resEsc').innerHTML = resumeEscalier(k);
+  };
+  app.querySelectorAll('[data-place]').forEach((b) => b.addEventListener('click', () => placer(b.dataset.place)));
   $('#dessin').addEventListener('click', (e) => {
     const c = e.target.closest('[data-cote]');
     if (!c) return;

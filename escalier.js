@@ -149,3 +149,26 @@ export function texteEscalier(esc) {
   const angles = esc.jonctions.map((j) => (j.angle === 0 ? 'droit' : `${j.angle}° ${j.sens || 'sens à préciser'}`)).join(', ');
   return `${nj} ${nj > 1 ? 'tournants / paliers' : 'tournant / palier'} (${types} ; ${angles})${tour ? '' : ''}`;
 }
+
+/**
+ * Place de l'escalier par rapport à la trémie, dans le repère du côté d'arrivée (u le long du côté, v vers l'extérieur ; origine au milieu du côté).
+ * Renvoie { u: [min, max] de l'escalier, tr: { u: [min, max], v: [min, max] } de la trémie, debord: { debut, fin, fond } en cm (≥ 0), entre: boolean }
+ * ou null si l'escalier n'est pas dessinable.
+ */
+export function emprise(room, tr, esc) {
+  const g = geometrieEscalier(room, tr, esc, 0);
+  const poly = polygoneTremie(room, tr);
+  if (!g || !poly) return null;
+  const n = poly.length, a = poly[esc.cote], b = poly[(esc.cote + 1) % n];
+  const L = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+  const u = { x: (b.x - a.x) / L, y: (b.y - a.y) / L };
+  const v = g.haut.direction;
+  const O = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+  const U = (p) => (p.x - O.x) * u.x + (p.y - O.y) * u.y, V = (p) => (p.x - O.x) * v.x + (p.y - O.y) * v.y;
+  const ext = (pts, f) => [Math.min(...pts.map(f)), Math.max(...pts.map(f))];
+  const pts = g.pieces.flatMap((p) => p.poly);
+  const eu = ext(pts, U), ev = ext(pts, V);
+  const tu = ext(poly, U), tv = ext(poly, V);
+  const debord = { debut: Math.max(0, tu[0] - eu[0]), fin: Math.max(0, eu[1] - tu[1]), fond: Math.max(0, tv[0] - ev[0]) };
+  return { u: eu, v: ev, tr: { u: tu, v: tv }, debord, entre: debord.debut < 1 && debord.fin < 1 && debord.fond < 1 };
+}

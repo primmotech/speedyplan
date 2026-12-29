@@ -195,3 +195,21 @@ test('un tournant ajouté n\'a pas de sens choisi d\'avance (dessiné à gauche 
   assert.equal(e.jonctions[0].sens, null);
   assert.equal(e.jonctions[1].sens, null);
 });
+
+test('emprise : un escalier à deux tournants plus long que la trémie dépasse, et se cale contre un bord', async () => {
+  const { emprise } = await import('../escalier.js');
+  const room = {
+    piece: { murs: [{ longueur: 612, angle: 90 }, { longueur: 293, angle: 90 }, { longueur: 612, angle: 90 }, { longueur: 293, angle: 90 }], ferme: true },
+    hauteurs: { plafond: { horizontal: true, valeur: 263 } }, epaisseurs: {},
+  };
+  const tr = { sens: 'plafond', coin: 3, d1: 0, d2: 0, angle: 0, plancher: 3, contour: { murs: [{ longueur: 293, angle: 90 }, { longueur: 80, angle: 90 }, { longueur: 293, angle: 90 }, { longueur: 80, angle: 90 }], ferme: true, angleA: 90 },
+    escalier: { present: true, largeur: 79, cote: 2, decalage: -144, jonctions: [{ type: 'balance', angle: 90, sens: 'droite', profondeur: null }, { type: 'balance', angle: 90, sens: 'droite', profondeur: null }], volees: [{ marches: 1, longueur: null }, { marches: 7, longueur: null }, { marches: 0, longueur: null }] } };
+  const em = emprise(room, tr, tr.escalier);
+  assert.ok(em && !em.entre);
+  assert.ok(Math.abs(em.debord.debut + em.debord.fin - 40) < 1, JSON.stringify(em.debord)); // 79 + 175 + 79 = 333 pour 293
+  tr.escalier.volees[1].longueur = 140;
+  const e1 = emprise(room, tr, tr.escalier);
+  tr.escalier.decalage += e1.tr.u[0] - e1.u[0]; // « contre le début du côté »
+  const em2 = emprise(room, tr, tr.escalier);
+  assert.ok(em2.debord.debut < 1 && em2.debord.fin < 6, JSON.stringify(em2.debord)); // 79 + 140 + 79 = 298 pour 293 : 5 cm de trop seulement
+});
