@@ -1016,7 +1016,7 @@ function etapeHauteurOuv(o, base, dessin, aide, mur) {
     <div id="gConst" class="carte">${champ('Hauteur (cm)', ch('hauteur'), 'num plein')}</div>
     <div id="gVar" hidden>
       <div class="carte">
-        <p class="aide">Mesurez la hauteur de l'ouverture à chaque point où elle change, depuis son bord gauche. Insérez les points intermédiaires avec le « ＋ ».</p>
+        <p class="aide">Mesurez la hauteur de l'ouverture à chaque point où elle change, depuis son bord gauche. Insérez les points intermédiaires avec le bouton « + » bleu.</p>
         <div class="entete-mur"><span></span><span>Distance du bord gauche (cm)</span><span>Hauteur (cm)</span><span></span></div>
         <div id="lignesH"></div>
       </div>
@@ -1032,7 +1032,7 @@ function etapeHauteurOuv(o, base, dessin, aide, mur) {
   const lignes = () => {
     o.points.sort((x, y) => x.x - y.x);
     const P = o.points;
-    const plus = (k) => `<button type="button" class="sec plus-point" data-plus="${k}" title="Insérer un point ici" aria-label="Insérer un point ici">＋</button>`;
+    const plus = (k) => `<button type="button" class="sec plus-point" data-plus="${k}" title="Insérer un point ici" aria-label="Insérer un point ici">+</button>`;
     $('#lignesH').innerHTML = (P.length && P[0].x > 0.01 ? plus(0) : '') + P.map((p, k) => `
       <div class="mur" data-k="${k}">
         <b>${k + 1}</b>
@@ -1588,11 +1588,11 @@ function etapeHauteur(i) {
     <div id="gConst" class="carte">${champ('Hauteur du mur (cm)', ch('valeur'), 'num plein')}</div>
     <div id="gVar" hidden>
       <div class="carte">
-        <p class="aide">Mesurez chaque point où la hauteur change, à partir du premier coin du mur (le coin gauche). Le tableau est prérempli avec le début et la fin du mur : corrigez les hauteurs, et insérez les points intermédiaires avec le « ＋ ».</p>
+        <p class="aide">Mesurez chaque point où la hauteur change, à partir du premier coin du mur (le coin gauche). Le tableau est prérempli avec le début et la fin du mur : corrigez les hauteurs, et insérez les points intermédiaires avec le bouton « + » bleu.</p>
         <div class="entete-mur"><span></span><span>Distance du 1er coin (cm)</span><span>Hauteur (cm)</span><span></span></div>
         <div id="lignesH"></div>
       </div>
-      <p class="aide">Touchez le « ＋ » entre deux lignes pour insérer un point à cet endroit, puis corrigez sa distance et sa hauteur.</p>
+      <p class="aide">Touchez le bouton « + » bleu entre deux lignes pour insérer un point à cet endroit, puis corrigez sa distance et sa hauteur.</p>
     </div>`;
   const variable = () => h.constante === false;
   const maj = () => {
@@ -1610,7 +1610,7 @@ function etapeHauteur(i) {
   };
   const lignes = () => {
     h.points.sort((a, b) => a.x - b.x);
-    const plus = (k) => `<button type="button" class="sec plus-point" data-plus="${k}" title="Insérer un point ici" aria-label="Insérer un point ici">＋</button>`;
+    const plus = (k) => `<button type="button" class="sec plus-point" data-plus="${k}" title="Insérer un point ici" aria-label="Insérer un point ici">+</button>`;
     const P = h.points;
     $('#lignesH').innerHTML = (P.length && P[0].x > 0.01 ? plus(0) : '') + P.map((p, k) => `
       <div class="mur" data-k="${k}">
