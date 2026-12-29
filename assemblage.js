@@ -782,7 +782,8 @@ function geoOuverture(sl, ps, x) {
   const u = { x: (q.x - p.x) / L, y: (q.y - p.y) / L };
   const d0 = ov.o.distanceCoinGauche - decalCoin(vue({}, s), ov.mur), w = ov.o.largeur;
   const A = { x: p.x + u.x * d0, y: p.y + u.y * d0 }, B = { x: p.x + u.x * (d0 + w), y: p.y + u.y * (d0 + w) };
-  return { A, B, c: { x: (A.x + B.x) / 2, y: (A.y + B.y) / 2 }, w, e: Math.max(epMur(s, ov.mur), 8), u };
+  const dec = decalCoin(vue({}, s), ov.mur);
+  return { A, B, c: { x: (A.x + B.x) / 2, y: (A.y + B.y) / 2 }, w, e: Math.max(epMur(s, ov.mur), 8), u, O: { x: p.x - u.x * dec, y: p.y - u.y * dec }, d: ov.o.distanceCoinGauche };
 }
 
 export function planEnsembleSVG(etat, opt = {}) {
@@ -832,7 +833,7 @@ export function planEnsembleSVG(etat, opt = {}) {
     svg += `<polygon data-piece="${j}" points="${exts[j].map(P).join(' ')}" fill="rgba(76,194,255,.30)" stroke="${choisie ? '#f0b429' : 'none'}" stroke-width="${r2(trait * 2.5)}" style="cursor:pointer"/>`;
     svg += `<polygon data-piece="${j}" style="cursor:pointer" points="${poly[j].map(P).join(' ')}" fill="${mal ? 'rgba(255,107,107,.30)' : '#18222c'}" stroke="${mal ? '#ff6b6b' : '#4cc2ff'}" stroke-width="${r2(trait * 1.4)}"/>`;
     const cx = poly[j].reduce((a, p) => a + p.x, 0) / poly[j].length, cy = poly[j].reduce((a, p) => a + p.y, 0) / poly[j].length;
-    svg += `<text x="${r2(cx)}" y="${r2(cy)}" fill="#e6edf3" font-size="${r2(police)}" font-weight="700" text-anchor="middle" dominant-baseline="middle" pointer-events="none" ${FONT}>${esc(nomSalle(s, j))}</text>`;
+    if (!zoom) svg += `<text x="${r2(cx)}" y="${r2(cy)}" fill="#e6edf3" font-size="${r2(police)}" font-weight="700" text-anchor="middle" dominant-baseline="middle" pointer-events="none" ${FONT}>${esc(nomSalle(s, j))}</text>`;
   });
 
   // Une seule pièce affichée : on écrit la longueur de chacun de ses murs.
@@ -927,11 +928,18 @@ export function planEnsembleSVG(etat, opt = {}) {
 
   // Les deux ouvertures censées être la même : l'une en rouge, l'autre en jaune, reliées par un trait pointillé.
   if (zoom) {
-    [[zA, '#ff6b6b'], [zB, '#f0b429']].forEach(([g, col]) => {
+    [[zA, '#ff6b6b', opt.zoomCommune.a], [zB, '#f0b429', opt.zoomCommune.b]].forEach(([g, col, ref]) => {
       const nn = { x: -g.u.y, y: g.u.x };
       const a2 = { x: g.A.x - nn.x * g.e, y: g.A.y - nn.y * g.e }, b2 = { x: g.B.x - nn.x * g.e, y: g.B.y - nn.y * g.e };
       svg += `<polygon points="${[g.A, g.B, b2, a2].map(P).join(' ')}" fill="${col}" fill-opacity=".55" stroke="${col}" stroke-width="${r2(trait * 1.8)}" pointer-events="none"/>`;
       svg += `<circle cx="${r2(g.c.x)}" cy="${r2(g.c.y)}" r="${r2(trait * 3)}" fill="${col}" pointer-events="none"/>`;
+      // Nom de la pièce, côté intérieur de son mur, bien visible dans le cadre.
+      svg += `<text x="${r2(g.c.x + nn.x * police * 6.2)}" y="${r2(g.c.y + nn.y * police * 6.2 + police * 0.4)}" fill="#e6edf3" stroke="#0f1419" stroke-width="${r2(police * 0.35)}" paint-order="stroke" font-size="${r2(police * 1.3)}" font-weight="700" text-anchor="middle" pointer-events="none" ${FONT}>${esc(nomSalle(sl[ref.salle], ref.salle))}</text>`;
+      // Cote : du coin gauche du mur au bord gauche de l'ouverture (côté intérieur de la pièce).
+      const dec = police * 1.6, O2 = { x: g.O.x + nn.x * dec, y: g.O.y + nn.y * dec }, A2 = { x: g.A.x + nn.x * dec, y: g.A.y + nn.y * dec };
+      const tk = (p) => `<line x1="${r2(p.x - nn.x * police * 0.5)}" y1="${r2(p.y - nn.y * police * 0.5)}" x2="${r2(p.x + nn.x * police * 0.5)}" y2="${r2(p.y + nn.y * police * 0.5)}" stroke="${col}" stroke-width="${r2(trait * 1.5)}" pointer-events="none"/>`;
+      svg += `<line x1="${r2(O2.x)}" y1="${r2(O2.y)}" x2="${r2(A2.x)}" y2="${r2(A2.y)}" stroke="${col}" stroke-width="${r2(trait * 1.5)}" pointer-events="none"/>` + tk(O2) + tk(A2);
+      svg += `<text x="${r2((O2.x + A2.x) / 2 + nn.x * police * 1.1)}" y="${r2((O2.y + A2.y) / 2 + nn.y * police * 1.1 + police * 0.35)}" fill="${col}" font-size="${r2(police * 1.1)}" font-weight="700" text-anchor="middle" pointer-events="none" ${FONT}>${r2(g.d)}</text>`;
     });
     svg += `<line x1="${r2(zA.c.x)}" y1="${r2(zA.c.y)}" x2="${r2(zB.c.x)}" y2="${r2(zB.c.y)}" stroke="#e6edf3" stroke-width="${r2(trait * 1.4)}" stroke-dasharray="${r2(trait * 4)} ${r2(trait * 3)}" pointer-events="none"/>`;
   }
