@@ -151,3 +151,24 @@ test('cave : alignée sur le rez comme un étage, et ses murs montent jusqu\'au 
   assert.ok(rap.cave);
   assert.equal(sl[1].hauteurs[1].valeur, 230); // monte à la hauteur max de la cave, pas à celle du rez
 });
+
+import { raccorderHauteurs } from '../assemblage.js';
+test('raccorder les hauteurs : les pentes se prolongent d\'un mur à l\'autre, les grands ressauts sont gardés', () => {
+  const st = ficheMezzanine();
+  st.hauteurs[2] = { constante: false, valeur: 248, points: [{ x: 0, h: 207 }, { x: 168, h: 157 }] };
+  st.hauteurs[0].points[2].h = 209; // fin du mur 1 : 209, alors que le mur 2 (constant) vaut 207 et que le mur 3 commence à 207
+  const sl = salles(st);
+  const rap = raccorderHauteurs(sl, 1);
+  const m = sl[2];
+  const fin0 = m.hauteurs[0].points[2].h, h1 = m.hauteurs[1];
+  assert.equal(fin0, 209); // la pente mesurée est gardée
+  assert.equal(h1.constante, false); // le mur du milieu devient une pente 209 → 207
+  assert.deepEqual(h1.points.map((p) => p.h), [209, 207]);
+  assert.ok(rap.changes.length >= 1);
+  // un écart de 40 cm reste un ressaut
+  const st2 = ficheMezzanine();
+  st2.hauteurs[1].valeur = 247;
+  const r2 = raccorderHauteurs(salles(st2), 1);
+  assert.ok(r2.ressauts.some((x) => x.murB === 1 || x.murA === 1));
+  assert.equal(st2.hauteurs[1].valeur, 247);
+});

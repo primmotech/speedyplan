@@ -6,7 +6,7 @@ import { construireTout, dessiner } from './vue3d.js';
 import { nouvelleTremie, origineTremie, refTremie, estRefTremie, indexTremie, polygoneTremieEtage } from './tremie.js';
 import { nouvelEscalier, ajusterJonctions, valeursEscalier, geometrieEscalier, hauteurAFranchir } from './escalier.js';
 import { planTremieSVG, planDepartSVG } from './plantremie.js';
-import { salles, poses, etagesSalles, ecartCommune, ouverturesVoisines, miroirOuverture, communesProbables, reajusterEtage, alignerSurDessous, TOLERANCE_REALIGNEMENT, nomSalle, ouvertureDe, rotationDeg, aligner, chevauchements, corriger, ouvertureLibres, entreeDepuis, texteDecalage, planEnsembleSVG } from './assemblage.js';
+import { salles, poses, etagesSalles, ecartCommune, ouverturesVoisines, miroirOuverture, communesProbables, reajusterEtage, alignerSurDessous, raccorderHauteurs, TOLERANCE_REALIGNEMENT, nomSalle, ouvertureDe, rotationDeg, aligner, chevauchements, corriger, ouvertureLibres, entreeDepuis, texteDecalage, planEnsembleSVG } from './assemblage.js';
 import { porteFace, murEpaisseur, porteOuverture, boussole, ouvFace, seuilPassage, murFace, ouvertureHaut, murVide, murOuvertures, pictogramme } from './dessins.js';
 
 const CLE = 'speedyplan.v2';
@@ -1894,6 +1894,24 @@ function realignerDessous(niveau, maj, tol = TOLERANCE_REALIGNEMENT, reprise = f
   maj();
 }
 
+/** Raccorde les hauteurs (pentes) des murs d'un niveau : au coin, fin d'un mur = début du suivant. */
+function raccorder(niveau, maj) {
+  const frais = !avantRealign;
+  if (frais) avantRealign = JSON.stringify(etat);
+  modeRealign = 'hauteurs';
+  const rap = raccorderHauteurs(salles(etat), niveau);
+  const L = [];
+  const parPiece = new Map();
+  for (const c of rap.changes) parPiece.set(c.piece, [...(parPiece.get(c.piece) || []), c.mur + 1]);
+  for (const [p, murs] of parPiece) L.push(`« ${esc(nomP(p))} » : hauteurs raccordées aux coins (mur${murs.length > 1 ? 's' : ''} ${murs.join(', ')}).`);
+  for (const x of rap.ressauts) L.push(`Ressaut gardé dans « ${esc(nomP(x.piece))} » : ${fmt(x.ecart)} cm entre le mur ${x.murA + 1} et le mur ${x.murB + 1} (pignon ou marche ?). Corrigez si c'est une erreur de mesure.`);
+  const rien = !rap.changes.length;
+  if (rien && frais) avantRealign = null;
+  rapportRealign = `<div class="carte"><p class="resume"><b>${rien ? 'Les hauteurs se raccordent déjà aux coins (écarts de moins de 5 cm).' : 'Hauteurs des murs raccordées.'}</b>${L.length ? '<br>' + L.join('<br>') : ''}</p>${avantRealign ? '<div class="lignes" style="margin-top:8px"><button id="bRealignAnnule" type="button" class="sec">Annuler le raccord</button></div>' : ''}</div>`;
+  sauver();
+  maj();
+}
+
 function etapePieces() {
   app.innerHTML = '<div class="lignes" id="onglets" style="margin-bottom:8px"></div><div class="plan" id="plan"></div><div id="zone"></div>';
   niveauVu = null;
@@ -1959,6 +1977,7 @@ function etapePieces() {
       ${carteSelection(sl)}
       ${nbNiveau > 1 && pieceChoisie == null ? '<div class="lignes" style="margin-bottom:12px"><button id="bRealign" type="button" class="sec">Réaligner les murs de l\'étage</button></div>' : ''}
       ${pieceChoisie == null && niveaux.includes(niveauVu > 0 ? niveauVu - 1 : niveauVu + 1) && niveauVu !== 0 ? `<div class="lignes" style="margin-bottom:12px"><button id="bDessous" type="button" class="sec">Aligner les façades ${niveauVu > 0 ? 'sur celles du dessous' : 'de la cave sur celles du rez'}</button></div><div class="lignes" style="margin-bottom:12px"><button id="bDessousInt" type="button" class="sec">Aligner les murs intérieurs ${niveauVu > 0 ? 'sur ceux du dessous' : 'de la cave sur ceux du rez'}</button></div>` : ''}
+      ${pieceChoisie == null && nbNiveau >= 1 ? '<div class="lignes" style="margin-bottom:12px"><button id="bRaccord" type="button" class="sec">Raccorder les hauteurs des murs (pentes)</button></div>' : ''}
       <p class="aide centre">Voulez-vous ajouter une pièce ?</p>
       ${BOUTONS_FICHIER}
       <div class="lignes" style="margin:12px 0"><button id="bSupprFiche" type="button" class="danger">Supprimer tout le plan</button></div>
@@ -1972,6 +1991,8 @@ function etapePieces() {
     app.querySelectorAll('[data-q]').forEach((b) => b.addEventListener('click', () => { choixDessous[b.dataset.q] = b.dataset.r; realignerDessous(niveauVu, maj, tolDessous, true, modeRealign === 'dessousInt'); }));
     const bdes = $('#bDessous');
     if (bdes) bdes.addEventListener('click', () => realignerDessous(niveauVu, maj, TOLERANCE_REALIGNEMENT, false, false));
+    const brac = $('#bRaccord');
+    if (brac) brac.addEventListener('click', () => raccorder(niveauVu, maj));
     const bdesI = $('#bDessousInt');
     if (bdesI) bdesI.addEventListener('click', () => realignerDessous(niveauVu, maj, TOLERANCE_REALIGNEMENT, false, true));
     const bru = $('#bRealignAnnule');

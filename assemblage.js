@@ -570,6 +570,70 @@ export function alignerSurDessous(sl, niveau, tol = TOLERANCE_REALIGNEMENT, opt 
   return rap;
 }
 
+/**
+ * Raccorde les hauteurs des murs d'un niveau : au coin entre deux murs, la hauteur de fin du premier doit égaler celle de début du suivant
+ * (les pentes se prolongent d'un mur à l'autre). Les écarts de moins de tol cm sont corrigés (un mur à pente garde sa mesure, un mur constant s'adapte,
+ * deux pentes se rejoignent à mi-chemin) ; les écarts plus grands sont gardés comme ressauts (pignon, marche) et signalés.
+ */
+export function raccorderHauteurs(sl, niveau, tol = TOLERANCE_REALIGNEMENT) {
+  const rap = { changes: [], ressauts: [] };
+  const et = etagesSalles(sl);
+  const bout = (room, w, fin) => {
+    const h = room.hauteurs && room.hauteurs[w];
+    if (!h) return null;
+    if (h.constante !== false) return h.valeur > 0 ? { cst: true, v: h.valeur } : null;
+    const pts = (h.points || []).slice().sort((a, b) => a.x - b.x);
+    return pts.length ? { cst: false, v: (fin ? pts[pts.length - 1] : pts[0]).h } : null;
+  };
+  const poser = (room, w, fin, v) => {
+    const h = room.hauteurs[w];
+    if (h.constante !== false) { h.valeur = r2(v); return; }
+    const pts = h.points.slice().sort((a, b) => a.x - b.x);
+    (fin ? pts[pts.length - 1] : pts[0]).h = r2(v);
+  };
+  sl.forEach((room, j) => {
+    if (et[j] !== niveau || !room.piece.ferme) return;
+    const n = room.piece.murs.length;
+    const avant = JSON.stringify(room.hauteurs);
+    const vus = new Set();
+    for (let tour = 0; tour < 12; tour++) {
+      let change = false;
+      for (let k = 0; k < n; k++) {
+        const p = (k + n - 1) % n; // mur qui se termine à ce coin
+        const A = bout(room, p, true), B = bout(room, k, false);
+        if (!A || !B) continue;
+        const d = B.v - A.v;
+        if (Math.abs(d) < 0.05) continue;
+        if (Math.abs(d) > tol) { if (!vus.has(k)) { vus.add(k); rap.ressauts.push({ piece: j, murA: p, murB: k, ecart: r2(Math.abs(d)) }); } continue; }
+        let cible;
+        if (A.cst && !B.cst) cible = B.v; else if (!A.cst && B.cst) cible = A.v; else cible = (A.v + B.v) / 2;
+        // un mur constant coincé entre deux pentes qui demandent des hauteurs différentes devient lui-même une pente
+        const rampe = (w, vDebut, vFin) => { room.hauteurs[w] = { constante: false, valeur: room.hauteurs[w].valeur, points: [{ x: 0, h: r2(vDebut) }, { x: room.piece.murs[w].longueur, h: r2(vFin) }] }; };
+        if (A.cst && !B.cst) {
+          const V = bout(room, (p + n - 1) % n, true);
+          if (V && !V.cst && Math.abs(V.v - cible) > 0.05 && Math.abs(V.v - cible) <= tol) { rampe(p, V.v, cible); change = true; continue; }
+        }
+        if (!A.cst && B.cst) {
+          const V = bout(room, (k + 1) % n, false);
+          if (V && !V.cst && Math.abs(V.v - cible) > 0.05 && Math.abs(V.v - cible) <= tol) { rampe(k, cible, V.v); change = true; continue; }
+        }
+        if (A.v !== cible) poser(room, p, true, cible);
+        if (B.v !== cible) poser(room, k, false, cible);
+        change = true;
+      }
+      if (!change) break;
+    }
+    // un ressaut gardé qui a été résolu entre-temps ne doit pas rester dans la liste
+    rap.ressauts = rap.ressauts.filter((x) => { if (x.piece !== j) return true; const A = bout(room, x.murA, true), B = bout(room, x.murB, false); return A && B && Math.abs(B.v - A.v) > tol; });
+    const apres = JSON.stringify(room.hauteurs);
+    if (avant !== apres) {
+      const a = JSON.parse(avant), b = room.hauteurs;
+      for (let w = 0; w < n; w++) if (JSON.stringify(a[w]) !== JSON.stringify(b[w])) rap.changes.push({ piece: j, mur: w });
+    }
+  });
+  return rap;
+}
+
 /** Ouvertures qu'on peut choisir pour relier une nouvelle pièce : portes et ouvertures libres, pas déjà reliées, pas une porte d'entrée. */
 export function ouvertureLibres(sl, communes = []) {
   const prises = new Set(sl.filter((s) => s.lien).map((s) => `${s.lien.de}:${s.lien.ouv}`));
