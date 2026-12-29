@@ -98,3 +98,6 @@ input:focus, select:focus { outline: 2px solid var(--accent); border-color: var(
 #sommaire button { text-align: left; background: transparent; border: 0; color: var(--texte); padding: 10px 12px; border-radius: 8px; font-size: 14px; width: auto; }
 #sommaire button.on { background: var(--carte2); color: var(--accent); }
 header { position: sticky; }
+
+#b3d { position: absolute; top: 8px; right: 14px; width: auto; min-height: 0; padding: 6px 16px; font-size: 14px; }
+#b3d[hidden] { display: none; }

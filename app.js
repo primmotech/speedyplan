@@ -285,6 +285,9 @@ function barre() {
   const i = Math.min(etat.etape, P.length - 1);
   $('#progres').innerHTML = `<i style="width:${Math.round(((i + 1) / P.length) * 100)}%"></i>`;
   $('#titreEtape').innerHTML = `<b>${etat.pieces.length || etat.nom ? `${esc(nomSalle(salles(etat)[etat.pieces.length], etat.pieces.length))} · ` : ''}${P[i].t}</b> <span>${i + 1} / ${P.length}</span>`;
+  const bt = $('#b3d');
+  bt.hidden = P[i].t === 'Vue 3D' || !salles(etat).some((s) => s.piece.ferme && s.piece.murs.length >= 3);
+  bt.textContent = en3d ? '✕ Fermer' : '3D';
   $('#prec').disabled = i === 0;
   $('#suiv').disabled = i === P.length - 1;
   document.documentElement.style.setProperty('--hh', `${$('header').offsetHeight}px`);
@@ -317,7 +320,18 @@ function aller(i) {
 $('#prec').addEventListener('click', () => aller(etat.etape - 1));
 $('#suiv').addEventListener('click', () => aller(etat.etape + 1));
 
+let en3d = false; // la vue 3D est ouverte par-dessus l'écran en cours (bouton 3D de l'en-tête)
+function ouvrir3d() {
+  en3d = true;
+  arreterBoussole();
+  etapeVue3D();
+  barre();
+  window.scrollTo(0, 0);
+}
+$('#b3d').addEventListener('click', () => { if (en3d) rendre(); else ouvrir3d(); });
+
 function rendre() {
+  en3d = false;
   { const sl = salles(etat); etat.rotationPiece = rotationDeg(sl, sl.length - 1); etat.rotation = 0;
     // Trémie par laquelle on est arrivé (étage ou cave), dessinée dans le repère de cette pièce.
     etat.tremieLiee = null;
@@ -1379,7 +1393,8 @@ function etapeVue3D() {
     </div>
     <div class="lignes" style="margin-bottom:12px"><button id="bPlan2d" type="button">Retour au plan 2D · modifier une pièce</button></div>
     <div class="lignes" style="margin-bottom:12px"><button id="bPng3d" type="button" class="sec">Télécharger PNG</button></div>`;
-  $('#bPlan2d').addEventListener('click', () => versEtape('Pièces'));
+  $('#bPlan2d').addEventListener('click', () => { if (en3d) rendre(); else versEtape('Pièces'); });
+  if (en3d) $('#bPlan2d').textContent = 'Retour à l\'écran précédent';
   const cv = $('#cv3d');
   const ctx = cv.getContext('2d');
   let w = 0, h = 0;

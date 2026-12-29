@@ -75,8 +75,9 @@ export function construire(etat) {
     for (let k = 1; k < xs.length; k++) {
       const xa = xs[k - 1], xb = xs[k];
       if (xb - xa < 0.01) continue;
-      const topA = H(xa), topB = H(xb);
-      hmax = Math.max(hmax, topA, topB);
+      // hauteurs juste à droite de xa et juste à gauche de xb : un « cran » (deux points de même abscisse) reste vertical
+      const topA = H(xa + 0.001), topB = H(xb - 0.001);
+      hmax = Math.max(hmax, topA, topB, H(xa), H(xb));
       const xm = (xa + xb) / 2;
       const ov = mine.find((x) => xm >= x.s0 && xm <= x.s1);
       const quad = (z1a, z1b, z2a, z2b, avecCap) => {

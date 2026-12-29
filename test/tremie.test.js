@@ -81,3 +81,18 @@ test('3D : cave sous une trémie de sol — niveau négatif et plancher du dessu
   assert.equal(rez.trous.length, 1);
   assert.equal(cave.trous.length, 0);
 });
+
+test('3D : un cran de hauteur (deux points de même abscisse) donne un trait vertical', () => {
+  const R = salle(500, 300).piece;
+  const e = {
+    adresse: {}, azimut: 0, pieces: [], piece: R, entree: { epaisseurMur: 20, porte: null }, ouvertures: [], nbOuv: {}, epaisseurs: { 0: 20, 1: 20, 2: 20, 3: 20 },
+    hauteurs: { 0: { constante: false, points: [{ x: 0, h: 250 }, { x: 250, h: 250 }, { x: 250, h: 400 }, { x: 500, h: 400 }] } },
+    lien: null, tremies: [],
+  };
+  const m = construireTout(e);
+  const hauts = m.faces.filter((f) => f.mur === 0 && f.kind === 'inner').map((f) => f.pts.map((p) => p.z));
+  // chaque face intérieure du mur 1 est à hauteur constante (rectangles) : jamais de pente
+  assert.ok(hauts.length >= 2);
+  for (const z of hauts) assert.ok(Math.abs(Math.max(...z) - Math.min(...z.filter((v) => v > 0))) < 1e-6 || z.every((v) => v === 0 || v === Math.max(...z)), JSON.stringify(z));
+  assert.ok(hauts.some((z) => Math.max(...z) === 400) && hauts.some((z) => Math.max(...z) === 250));
+});
