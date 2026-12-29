@@ -1463,6 +1463,7 @@ let pieceChoisie = null; // pièce touchée sur le plan, à modifier
 let infoCommunes = ''; // ouvertures communes reconnues automatiquement
 let niveauVu = null; // niveau (étage) affiché sur le plan des pièces
 let murChoisi = null; // mur de cette pièce à modifier
+let confirmSuppr = false; // demande de confirmation avant de supprimer la pièce choisie
 
 const nomP = (j) => nomSalle(salles(etat)[j], j);
 
@@ -1497,6 +1498,41 @@ function modifierPiece(k, cible = null) {
   etat.etape = indexEtape(cible);
   sauver();
   rendre();
+}
+
+/** La pièce k et toutes celles qui n'existent que par elle (reliées à elle, directement ou non). */
+function piecesDependantes(k) {
+  const sl = salles(etat), lot = new Set([k]);
+  for (let change = true; change;) {
+    change = false;
+    sl.forEach((p, j) => { if (!lot.has(j) && p.lien && lot.has(p.lien.de)) { lot.add(j); change = true; } });
+  }
+  return [...lot].sort((a, b) => a - b);
+}
+
+function supprimerPiece(k) {
+  const sl = salles(etat), n = sl.length;
+  const sup = new Set(piecesDependantes(k));
+  const restent = [...sl.keys()].filter((j) => !sup.has(j));
+  const nouveau = new Map(restent.map((ancien, i) => [ancien, i]));
+  const rangees = restent.map((j) => sl[j]);
+  for (const p of rangees) if (p.lien) p.lien.de = nouveau.get(p.lien.de);
+  etat.communes = (etat.communes || [])
+    .filter((c) => !sup.has(c.a.salle) && !sup.has(c.b.salle))
+    .map((c) => ({ a: { ...c.a, salle: nouveau.get(c.a.salle) }, b: { ...c.b, salle: nouveau.get(c.b.salle) } }));
+  if (!rangees.length) {
+    const vide = neuf();
+    Object.assign(etat, extraire(vide), { pieces: [], communes: [], lien: null, nom: '', tremies: [] });
+    etat.etape = 0;
+  } else {
+    const derniere = rangees[rangees.length - 1];
+    etat.pieces = rangees.slice(0, -1).map((p) => extraire(p));
+    remplir(etat, derniere);
+  }
+  ajoutPiece = false; ouvChoisie = null; pieceChoisie = null; murChoisi = null; confirmSuppr = false;
+  alignFait = false; alignInfo = ''; alignAlertes = [];
+  sauver();
+  if (rangees.length) versEtape('Pièces'); else rendre();
 }
 
 function annulerPiece() {
@@ -1535,10 +1571,16 @@ function carteSelection(sl) {
   if (pieceChoisie == null) return '<p class="aide centre">Touchez une pièce sur le plan pour la modifier.</p>';
   const S = sl[pieceChoisie];
   const nom = esc(nomP(pieceChoisie));
+  if (murChoisi == null && confirmSuppr) {
+    const lot = piecesDependantes(pieceChoisie), autres = lot.filter((j) => j !== pieceChoisie);
+    return `<div class="carte" style="border-color:var(--danger)"><p class="resume centre"><b>Supprimer « ${nom} » ?</b></p>
+      <p class="aide centre">${autres.length ? `Les pièces reliées à celle-ci par une ouverture ou une trémie seront supprimées aussi : ${autres.map((j) => `« ${esc(nomP(j))} »`).join(', ')}. ` : ''}Cette suppression est définitive.</p>
+      <div class="lignes" style="flex-direction:column;gap:8px"><button id="bSupprOui" type="button" class="danger" style="flex:none">Oui, supprimer${autres.length ? ` (${lot.length} pièces)` : ''}</button><button id="bSupprNon" type="button" class="sec" style="flex:none">Non, la garder</button></div></div>`;
+  }
   if (murChoisi == null) {
     return `<div class="carte"><p class="resume centre"><b>« ${nom} »</b> : quel mur voulez-vous modifier ?</p>
       <div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:center">${S.piece.murs.map((m, i) => `<button type="button" class="sec" data-mur="${i}" style="width:auto;padding:10px 14px">Mur ${i + 1} · ${fmt(m.longueur)} cm</button>`).join('')}</div>
-      <div class="lignes" style="margin-top:12px;flex-direction:column;gap:8px"><button id="bTrem" type="button" style="flex:none">Les trémies de la pièce${(S.tremies || []).length ? ' (' + S.tremies.length + ')' : ''}</button><button id="bModif" type="button" class="sec" style="flex:none">Reprendre la pièce depuis le début</button></div></div>`;
+      <div class="lignes" style="margin-top:12px;flex-direction:column;gap:8px"><button id="bTrem" type="button" style="flex:none">Les trémies de la pièce${(S.tremies || []).length ? ' (' + S.tremies.length + ')' : ''}</button><button id="bModif" type="button" class="sec" style="flex:none">Reprendre la pièce depuis le début</button><button id="bSuppr" type="button" class="danger" style="flex:none">Supprimer cette pièce</button></div></div>`;
   }
   const el = [`<button type="button" style="flex:none" data-elem="mur">Le mur ${murChoisi + 1} lui-même (longueur, angle)</button>`];
   if (murChoisi === 0) {
@@ -1563,7 +1605,7 @@ function etapePieces() {
     const nomNiv = (n) => (n === 0 ? 'Niveau de départ' : n > 0 ? (n === 1 ? 'Étage' : 'Étage ' + n) : n === -1 ? 'Cave' : 'Sous-sol ' + -n);
     const ong = $('#onglets');
     ong.innerHTML = niveaux.length > 1 ? niveaux.map((n) => `<button type="button" style="flex:none" data-niv="${n}"${n === niveauVu ? '' : ' class="sec"'}>${nomNiv(n)}</button>`).join('') : '';
-    ong.querySelectorAll('[data-niv]').forEach((b) => b.addEventListener('click', () => { niveauVu = Number(b.dataset.niv); pieceChoisie = null; murChoisi = null; ouvChoisie = null; maj(); }));
+    ong.querySelectorAll('[data-niv]').forEach((b) => b.addEventListener('click', () => { niveauVu = Number(b.dataset.niv); confirmSuppr = false; pieceChoisie = null; murChoisi = null; ouvChoisie = null; maj(); }));
     $('#plan').innerHTML = planEnsembleSVG(etat, { niveau: niveaux.length > 1 ? niveauVu : undefined, selection: ajoutPiece, choisi: ouvChoisie, pieceChoisie, murChoisi: pieceChoisie != null && murChoisi != null ? { piece: pieceChoisie, mur: murChoisi } : null });
     const zone = $('#zone');
     if (ajoutPiece) {
@@ -1618,6 +1660,12 @@ function etapePieces() {
       ${BOUTONS_FICHIER}
       <div class="lignes"><button id="bAjout" type="button"${pieceChoisie != null ? ' class="sec"' : ''}>Ajouter une pièce</button></div>`;
     lierFichier();
+    const bs = $('#bSuppr');
+    if (bs) bs.addEventListener('click', () => { confirmSuppr = true; maj(); });
+    const bso = $('#bSupprOui');
+    if (bso) bso.addEventListener('click', () => supprimerPiece(pieceChoisie));
+    const bsn = $('#bSupprNon');
+    if (bsn) bsn.addEventListener('click', () => { confirmSuppr = false; maj(); });
     const bt = $('#bTrem');
     if (bt) bt.addEventListener('click', () => modifierPiece(pieceChoisie, { type: 'tremies' }));
     const bm = $('#bModif');
@@ -1641,7 +1689,7 @@ function etapePieces() {
   $('#plan').addEventListener('click', (e) => {
     if (!ajoutPiece) {
       const q = e.target.closest('[data-piece]');
-      if (q) { pieceChoisie = Number(q.dataset.piece); murChoisi = null; maj(); }
+      if (q) { pieceChoisie = Number(q.dataset.piece); murChoisi = null; confirmSuppr = false; maj(); }
       return;
     }
     const t = e.target.closest('[data-ref]');
@@ -1649,7 +1697,7 @@ function etapePieces() {
     ouvChoisie = t.dataset.ref;
     maj();
   });
-  infoCommunes = ''; ajoutPiece = false; ouvChoisie = null; pieceChoisie = null; murChoisi = null;
+  infoCommunes = ''; confirmSuppr = false; ajoutPiece = false; ouvChoisie = null; pieceChoisie = null; murChoisi = null;
   alignFait = false; alignInfo = ''; alignAlertes = [];
   maj();
 }
