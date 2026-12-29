@@ -359,7 +359,7 @@ export function listeOuvertures(etat, n) {
   const p = etat.entree.porte;
   if (p && p.largeur > 0 && p.distanceCoinGauche != null && p.distanceCoinGauche >= 0) res.push({ o: { type: 'porte', mode: 'battante', ...p }, mur: 0 });
   for (const o of etat.ouvertures || []) {
-    if (o.type && o.mur < Math.max(n, 1) && o.largeur > 0 && o.distanceCoinGauche != null && o.distanceCoinGauche >= 0) res.push({ o, mur: o.mur });
+    if (o.type && o.mur < Math.max(n, 1) && o.largeur > 0 && o.distanceCoinGauche != null && Number.isFinite(o.distanceCoinGauche)) res.push({ o, mur: o.mur });
   }
   return res;
 }
