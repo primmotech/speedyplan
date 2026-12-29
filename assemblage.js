@@ -1,7 +1,7 @@
 // Assemblage de plusieurs pièces : chaque pièce nouvelle s'attache à une ouverture d'une pièce déjà mesurée.
 // Fonctions pures (testables avec Node) + dessin SVG du plan d'ensemble.
 import { analyser } from './geometry.js';
-import { contourExterieur, listeOuvertures } from './plan.js';
+import { contourExterieur, listeOuvertures, decalCoin } from './plan.js';
 import { geometrieEscalier, hauteurAFranchir, hauteurMax } from './escalier.js';
 import { ptsPiece, origineTremie, geomEtage, polygoneTremie, polygoneTremieEtage, refTremie, estRefTremie, indexTremie } from './tremie.js';
 
@@ -82,11 +82,12 @@ export function poses(sl) {
     const o = ov.o;
     const dec = lien.decalage || { along: 0, normal: 0 };
     const e = epMur(X, ov.mur) || Y.entree.epaisseurMur || 0;
-    const cX = { x: p.x + u.x * (o.distanceCoinGauche + o.largeur / 2), y: p.y + u.y * (o.distanceCoinGauche + o.largeur / 2) };
+    const dX = o.distanceCoinGauche - decalCoin(vue({}, X), ov.mur);
+    const cX = { x: p.x + u.x * (dX + o.largeur / 2), y: p.y + u.y * (dX + o.largeur / 2) };
     const T = { x: cX.x + n.x * (e + dec.normal) + u.x * dec.along, y: cX.y + n.y * (e + dec.normal) + u.y * dec.along };
     const c = -u.x, s = -u.y; // le mur 1 de Y suit le mur de X en sens inverse
     const pY = Y.entree.porte;
-    const cy = { x: (pY.distanceCoinGauche || 0) + (pY.largeur || o.largeur) / 2, y: 0 };
+    const cy = { x: (pY.distanceCoinGauche || 0) - decalCoin(vue({}, Y), 0) + (pY.largeur || o.largeur) / 2, y: 0 };
     const t = { x: T.x - (c * cy.x - s * cy.y), y: T.y - (s * cy.x + c * cy.y) };
     return (res[j] = COMPOSE(parent, { c, s, tx: t.x, ty: t.y }));
   };
@@ -635,7 +636,7 @@ export function raccorderHauteurs(sl, niveau, tol = TOLERANCE_REALIGNEMENT) {
 }
 
 /** Ouvertures qu'on peut choisir pour relier une nouvelle pièce : portes et ouvertures libres, pas déjà reliées, pas une porte d'entrée. */
-export function ouvertureLibres(sl, communes = []) {
+export function ouvertureLibres(sl, communes = [], avecFenetres = false) {
   const prises = new Set(sl.filter((s) => s.lien).map((s) => `${s.lien.de}:${s.lien.ouv}`));
   for (const c of communes || []) { prises.add(`${c.a.salle}:${c.a.ref}`); prises.add(`${c.b.salle}:${c.b.ref}`); }
   const res = [];
@@ -649,7 +650,7 @@ export function ouvertureLibres(sl, communes = []) {
       res.push({ salle: j, ref: refTremie(k), libre: !prises.has(`${j}:${refTremie(k)}`), tremie: true, tr: t });
     });
     (s.ouvertures || []).forEach((o, k) => {
-      if (o.type !== 'porte' && o.type !== 'ouverture') return;
+      if (o.type !== 'porte' && o.type !== 'ouverture' && !(avecFenetres && o.type === 'fenetre')) return;
       if (!(o.largeur > 0) || o.distanceCoinGauche == null || o.mur >= s.piece.murs.length) return;
       res.push({ salle: j, ref: k, libre: !prises.has(`${j}:${k}`), o });
     });
@@ -669,7 +670,7 @@ export function ecartCommune(sl, ps, a, b) {
     const p = appliquer(pose, loc[ov.mur]), q = appliquer(pose, loc[(ov.mur + 1) % n]);
     const L = Math.hypot(q.x - p.x, q.y - p.y) || 1;
     const u = { x: (q.x - p.x) / L, y: (q.y - p.y) / L };
-    const m = ov.o.distanceCoinGauche + ov.o.largeur / 2;
+    const m = ov.o.distanceCoinGauche - decalCoin(vue({}, s), ov.mur) + ov.o.largeur / 2;
     return { u, c: { x: p.x + u.x * m, y: p.y + u.y * m }, e: epMur(s, ov.mur), larg: ov.o.largeur };
   };
   const A = geo(a), B = geo(b);
@@ -708,7 +709,7 @@ export function ouverturesVoisines(sl, cur, mur, communes = []) {
   const L = Math.hypot(q.x - p.x, q.y - p.y) || 1;
   const u = { x: (q.x - p.x) / L, y: (q.y - p.y) / L }, out = { x: u.y, y: -u.x };
   const res = [];
-  for (const lib of ouvertureLibres(sl, communes)) {
+  for (const lib of ouvertureLibres(sl, communes, true)) {
     if (!lib.libre || lib.tremie || lib.ref === 'entree' || lib.salle === cur || et[lib.salle] !== et[cur] || !ps[lib.salle]) continue;
     const T = sl[lib.salle], o = lib.o;
     if (!T.piece.ferme || !(o.largeur > 0) || o.distanceCoinGauche == null) continue;
@@ -717,13 +718,14 @@ export function ouverturesVoisines(sl, cur, mur, communes = []) {
     const Lt = Math.hypot(b.x - a.x, b.y - a.y) || 1;
     const v = { x: (b.x - a.x) / Lt, y: (b.y - a.y) / Lt };
     if (-(u.x * v.x + u.y * v.y) < Math.cos(5 * D2R)) continue; // murs en vis-à-vis
-    const c = { x: a.x + v.x * (o.distanceCoinGauche + o.largeur / 2), y: a.y + v.y * (o.distanceCoinGauche + o.largeur / 2) };
+    const dT = o.distanceCoinGauche - decalCoin(vue({}, T), o.mur);
+    const c = { x: a.x + v.x * (dT + o.largeur / 2), y: a.y + v.y * (dT + o.largeur / 2) };
     const perp = (c.x - p.x) * out.x + (c.y - p.y) * out.y; // distance, vers l'extérieur, du mur courant à l'ouverture voisine
     const e = epMur(S, mur) || epMur(T, o.mur);
     if (perp < -5 || perp > 60 || (e && Math.abs(perp - e) > 15)) continue;
     const t = (c.x - p.x) * u.x + (c.y - p.y) * u.y;
     if (t < 0 || t > L) continue;
-    res.push({ salle: lib.salle, ref: lib.ref, o, distanceCoinGauche: Math.max(0, r2(t - o.largeur / 2)) });
+    res.push({ salle: lib.salle, ref: lib.ref, o, distanceCoinGauche: Math.max(0, r2(t - o.largeur / 2 + decalCoin(vue({}, S), mur))) });
   }
   return res;
 }
@@ -731,7 +733,7 @@ export function ouverturesVoisines(sl, cur, mur, communes = []) {
 /** Paires d'ouvertures libres de deux pièces qui coïncident déjà (mesurées des deux côtés) : à relier d'office. */
 export function communesProbables(sl, communes = []) {
   const ps = poses(sl), et = etagesSalles(sl);
-  const libres = ouvertureLibres(sl, communes).filter((x) => x.libre && !x.tremie && x.ref !== 'entree');
+  const libres = ouvertureLibres(sl, communes, true).filter((x) => x.libre && !x.tremie && x.ref !== 'entree');
   const res = [], pris = new Set();
   for (let i = 0; i < libres.length; i++) for (let k = i + 1; k < libres.length; k++) {
     const A = libres[i], B = libres[k];
@@ -840,8 +842,8 @@ export function planEnsembleSVG(etat, opt = {}) {
     if (!exts[j]) return;
     const n = s.piece.murs.length;
     const liste = listeOuvertures(vue(etat, s), n);
-    liste.forEach(({ o, mur }) => {
-      let k = (s.ouvertures || []).indexOf(o);
+    liste.forEach(({ o, mur, brut }) => {
+      let k = (s.ouvertures || []).indexOf(brut || o);
       if (k < 0) { if (s.lien) return; k = 'entree'; }
       const loc = analyser(s.piece.murs, true).pts;
       const p = appliquer(ps[j], loc[mur]), q = appliquer(ps[j], loc[(mur + 1) % n]);

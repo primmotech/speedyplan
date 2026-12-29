@@ -354,12 +354,30 @@ export function epaisseurConnue(etat, i) {
 }
 
 /** Ouvertures à dessiner : la porte d'entrée (mur 1) puis celles des autres relevés. */
+/**
+ * Décalage du point de départ des mesures d'un mur : quand le coin de départ est rentrant vu de la pièce (angle > 180°, ex. 270°),
+ * la mesure « coin → ouverture » inclut l'épaisseur du mur précédent. Distance vraie depuis le coin du contour = mesure − décalage.
+ * Connu seulement quand la pièce est fermée et que l'épaisseur du mur précédent est donnée.
+ */
+export function decalCoin(etat, i) {
+  const m = etat.piece && etat.piece.murs;
+  if (!etat.piece.ferme || !m || m.length < 3) return 0;
+  const n = m.length, k = (i - 1 + n) % n;
+  const th = m[k].angle;
+  if (!(th > 185 && th < 355)) return 0;
+  const sn = Math.abs(Math.sin(th * D2R));
+  const e = etat.epaisseurs && etat.epaisseurs[k];
+  return sn >= 0.3 && e > 0 ? e / sn : 0;
+}
+
+/** Ouvertures de la pièce : { o (distance corrigée du décalage de coin), mur, brut (objet saisi) }. */
 export function listeOuvertures(etat, n) {
   const res = [];
+  const ajuste = (o, mur) => { const d = decalCoin(etat, mur); return d > 0 ? { ...o, distanceCoinGauche: o.distanceCoinGauche - d } : o; };
   const p = etat.entree.porte;
-  if (p && p.largeur > 0 && p.distanceCoinGauche != null && p.distanceCoinGauche >= 0) res.push({ o: { type: 'porte', mode: 'battante', ...p }, mur: 0 });
+  if (p && p.largeur > 0 && p.distanceCoinGauche != null && p.distanceCoinGauche >= 0) { const o = { type: 'porte', mode: 'battante', ...p }; res.push({ o: ajuste(o, 0), mur: 0, brut: o }); }
   for (const o of etat.ouvertures || []) {
-    if (o.type && o.mur < Math.max(n, 1) && o.largeur > 0 && o.distanceCoinGauche != null && Number.isFinite(o.distanceCoinGauche)) res.push({ o, mur: o.mur });
+    if (o.type && o.mur < Math.max(n, 1) && o.largeur > 0 && o.distanceCoinGauche != null && Number.isFinite(o.distanceCoinGauche)) res.push({ o: ajuste(o, o.mur), mur: o.mur, brut: o });
   }
   return res;
 }
