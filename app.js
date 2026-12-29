@@ -1758,6 +1758,7 @@ let tolDessous = TOLERANCE_REALIGNEMENT;
 let rapportRealign = ''; // compte rendu du dernier réalignement de l'étage
 let avantRealign = null; // fiche avant le réalignement (pour l'annuler)
 let infoCommunes = ''; // ouvertures communes reconnues automatiquement
+let communeOuverte = null; // indice (dans etat.communes) de l'ouverture commune en cours de correction
 let niveauVu = null; // niveau (étage) affiché sur le plan des pièces
 let murChoisi = null; // mur de cette pièce à modifier
 let soloEp = null; // mur dont on ne modifie que l'épaisseur (depuis le plan des pièces)
@@ -1881,6 +1882,38 @@ function demarrerPiece(salle, ref) {
 }
 
 /** Carte de modification : pièce touchée → mur → élément du mur (le mur lui-même ou une ouverture). */
+/** Écarts d'une ouverture commune à deux pièces (null si tout concorde). */
+function problemeCommune(sl, ps, c) {
+  const ec = ecartCommune(sl, ps, c.a, c.b);
+  if (!ec) return null;
+  const L = [];
+  if (Math.abs(ec.along) > 3) L.push(`décalées de ${fmt(Math.abs(ec.along))} cm le long du mur`);
+  if (Math.abs(ec.normal) > 3) L.push(`écart de ${fmt(Math.abs(ec.normal))} cm dans l'épaisseur du mur`);
+  if (Math.abs(ec.largeur) > 2) L.push(`largeurs différentes (${fmt(Math.abs(ec.largeur))} cm d'écart)`);
+  if (ec.angle > 2) L.push(`murs non parallèles (${fmt(ec.angle)}°)`);
+  return L.length ? L : null;
+}
+
+/** Ouvertures communes dont les valeurs ne concordent pas : une carte qui sert de bouton de correction. */
+function cartesCommunes(sl, ps) {
+  const nom = (x) => `« ${esc(nomP(x.salle))} »`;
+  return (etat.communes || []).map((c, i) => {
+    const pb = problemeCommune(sl, ps, c);
+    if (!pb) return '';
+    if (communeOuverte !== i) {
+      return `<div class="carte" style="border-color:#ff6b6b"><button type="button" class="sec" data-commune="${i}" style="flex:none;text-align:left;white-space:normal">⚠ Ouverture commune ${nom(c.a)} ↔ ${nom(c.b)} : ${pb.join(', ')}. Touchez pour corriger.</button></div>`;
+    }
+    return `<div class="carte" style="border-color:#ff6b6b"><p class="resume centre"><b>Ouverture commune ${nom(c.a)} ↔ ${nom(c.b)}</b></p>
+      <p class="aide centre">Ces deux ouvertures sont censées être la même, mais : ${pb.join(', ')}. Vérifiez vos mesures puis corrigez celle qui est fausse.</p>
+      <div class="lignes" style="flex-direction:column;gap:8px">
+        <button type="button" style="flex:none" data-comm-edit="${i}:a">Modifier l'ouverture de ${nom(c.a)}</button>
+        <button type="button" style="flex:none" data-comm-edit="${i}:b">Modifier l'ouverture de ${nom(c.b)}</button>
+        <button type="button" class="sec" style="flex:none" data-comm-sep="${i}">Ce n'est pas la même ouverture</button>
+        <button type="button" class="sec" style="flex:none" data-comm-fin>Fermer</button>
+      </div></div>`;
+  }).join('');
+}
+
 function carteSelection(sl) {
   if (pieceChoisie == null) return '<p class="aide centre">Touchez une pièce sur le plan pour la modifier.</p>';
   const S = sl[pieceChoisie];
@@ -2033,7 +2066,7 @@ function etapePieces() {
       if (pr.length) {
         etat.communes = (etat.communes || []).concat(pr);
         sauver();
-        infoCommunes += pr.map((c) => `<div class="carte"><p class="resume">Ouverture commune reconnue : « ${esc(nomP(c.a.salle))} » ↔ « ${esc(nomP(c.b.salle))} ».</p></div>`).join('');
+        infoCommunes += pr.filter((c) => !problemeCommune(sl, poses(sl), c)).map((c) => `<div class="carte"><p class="resume">Ouverture commune reconnue : « ${esc(nomP(c.a.salle))} » ↔ « ${esc(nomP(c.b.salle))} ».</p></div>`).join('');
       }
     }
     let infoAlign = '';
@@ -2065,7 +2098,7 @@ function etapePieces() {
     }).join('');
     const nonPlacees = sl.filter((s, j) => !ps[j] && j < sl.length - 1).length;
     const nbNiveau = et.filter((x) => x === niveauVu).length;
-    zone.innerHTML = `${rapportRealign}${infoCommunes}${infoAlign}${alertesAlign}${alertes}
+    zone.innerHTML = `${rapportRealign}${infoCommunes}${cartesCommunes(sl, ps)}${infoAlign}${alertesAlign}${alertes}
       <p class="resume centre">${sl.length} pièce${sl.length > 1 ? 's' : ''} mesurée${sl.length > 1 ? 's' : ''}${nonPlacees ? ' (certaines ne sont pas placées)' : ''}</p>
       ${carteSelection(sl)}
       ${toutesEp && nbNiveau > 1 && pieceChoisie == null ? '<div class="lignes" style="margin-bottom:12px"><button id="bRealign" type="button" class="sec">Réaligner les murs de l\'étage</button></div>' : ''}
@@ -2099,6 +2132,14 @@ function etapePieces() {
     if (bsn) bsn.addEventListener('click', () => { confirmSuppr = false; maj(); });
     const bt = $('#bTrem');
     if (bt) bt.addEventListener('click', () => modifierPiece(pieceChoisie, { type: 'tremies' }));
+    zone.querySelectorAll('[data-commune]').forEach((b) => b.addEventListener('click', () => { communeOuverte = Number(b.dataset.commune); maj(); }));
+    zone.querySelectorAll('[data-comm-edit]').forEach((b) => b.addEventListener('click', () => {
+      const [i, cote] = b.dataset.commEdit.split(':'), c = etat.communes[Number(i)], x = c[cote];
+      communeOuverte = null;
+      modifierPiece(x.salle, x.ref === 'entree' ? { type: 'entree' } : { type: 'ouv', o: sl[x.salle].ouvertures[x.ref] });
+    }));
+    zone.querySelectorAll('[data-comm-sep]').forEach((b) => b.addEventListener('click', () => { etat.communes.splice(Number(b.dataset.commSep), 1); communeOuverte = null; sauver(); maj(); }));
+    zone.querySelectorAll('[data-comm-fin]').forEach((b) => b.addEventListener('click', () => { communeOuverte = null; maj(); }));
     const bd0 = $('#bDecal0');
     if (bd0) bd0.addEventListener('click', () => { salles(etat)[pieceChoisie].lien.decalage = { along: 0, normal: 0 }; alignFait = true; sauver(); maj(); });
     const bm = $('#bModif');
@@ -2141,7 +2182,7 @@ function etapePieces() {
     ouvChoisie = t.dataset.ref;
     maj();
   });
-  infoCommunes = ''; rapportRealign = ''; avantRealign = null; confirmSuppr = false; ajoutPiece = false; ouvChoisie = null; pieceChoisie = null; murChoisi = null;
+  infoCommunes = ''; communeOuverte = null; rapportRealign = ''; avantRealign = null; confirmSuppr = false; ajoutPiece = false; ouvChoisie = null; pieceChoisie = null; murChoisi = null;
   alignFait = false; alignInfo = ''; alignAlertes = [];
   maj();
 }
