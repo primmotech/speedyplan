@@ -310,6 +310,7 @@ function basculerSommaire() {
 $('#titreEtape').addEventListener('click', basculerSommaire);
 
 function aller(i) {
+  murEdite = null;
   const som = $('#sommaire');
   if (som) som.remove();
   arreterBoussole();
@@ -602,6 +603,7 @@ function etapeMurs() {
         <p class="aide" style="margin:8px 0 0">Pour le dernier mur, l'angle est celui avec le mur 1.</p>
       </div>
     </div>
+    ${murEdite != null && murEdite < etat.piece.murs.length ? `<div class="carte" id="carteEp"><p class="resume centre"><b>Mur ${murEdite + 1}</b> : épaisseur</p>${champ('Épaisseur du mur (cm)', 'epaisseurs.' + murEdite, 'num plein')}</div>` : ''}
     <div class="lignes" id="boutonsAjout" style="margin-bottom:12px">
       <button id="bSuiv" type="button">Mur suivant</button>
       <button id="bDern" type="button" class="sec">C'est le dernier mur</button>
@@ -623,6 +625,15 @@ function etapeMurs() {
 `;
 
   lier(app, majMurs);
+  if (murEdite != null && $('#carteEp')) {
+    $('#carteEp input').addEventListener('input', () => {
+      const v = etat.epaisseurs[murEdite];
+      if (murEdite === 0 && v > 0) etat.entree.epaisseurMur = v;
+      const rg = etat.epaisseurs.regle;
+      if (rg && rg.identique === true && v > 0 && v !== rg.valeur) rg.identique = false; // ce mur a sa propre épaisseur
+      sauver();
+    });
+  }
   rendreLignes();
   majMurs();
 
@@ -1463,6 +1474,7 @@ let pieceChoisie = null; // pièce touchée sur le plan, à modifier
 let infoCommunes = ''; // ouvertures communes reconnues automatiquement
 let niveauVu = null; // niveau (étage) affiché sur le plan des pièces
 let murChoisi = null; // mur de cette pièce à modifier
+let murEdite = null; // mur dont on modifie aussi l'épaisseur (depuis le plan des pièces)
 let confirmSuppr = false; // demande de confirmation avant de supprimer la pièce choisie
 
 const nomP = (j) => nomSalle(salles(etat)[j], j);
@@ -1495,6 +1507,7 @@ function modifierPiece(k, cible = null) {
     remplir(etat, cible);
   }
   ajoutPiece = false; ouvChoisie = null; pieceChoisie = null; murChoisi = null;
+  murEdite = cible && cible.type === 'mur' ? cible.i : null;
   etat.etape = indexEtape(cible);
   sauver();
   rendre();
@@ -1582,7 +1595,7 @@ function carteSelection(sl) {
       <div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:center">${S.piece.murs.map((m, i) => `<button type="button" class="sec" data-mur="${i}" style="width:auto;padding:10px 14px">Mur ${i + 1} · ${fmt(m.longueur)} cm</button>`).join('')}</div>
       <div class="lignes" style="margin-top:12px;flex-direction:column;gap:8px"><button id="bTrem" type="button" style="flex:none">Les trémies de la pièce${(S.tremies || []).length ? ' (' + S.tremies.length + ')' : ''}</button><button id="bModif" type="button" class="sec" style="flex:none">Reprendre la pièce depuis le début</button><button id="bSuppr" type="button" class="danger" style="flex:none">Supprimer cette pièce</button></div></div>`;
   }
-  const el = [`<button type="button" style="flex:none" data-elem="mur">Le mur ${murChoisi + 1} lui-même (longueur, angle)</button>`];
+  const el = [`<button type="button" style="flex:none" data-elem="mur">Le mur ${murChoisi + 1} lui-même (longueur, angle, épaisseur)</button>`];
   if (murChoisi === 0) {
     const lib = S.lien ? (estRefTremie(S.lien.ouv) ? `Le départ depuis la trémie de « ${esc(nomP(S.lien.de))} »` : `L'ouverture partagée avec « ${esc(nomP(S.lien.de))} »`) : 'La porte d\'entrée';
     el.push(`<button type="button" style="flex:none" data-elem="entree">${lib}</button>`);
