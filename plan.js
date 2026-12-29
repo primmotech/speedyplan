@@ -74,7 +74,7 @@ export function planSVG(etat, opt = {}) {
   const ouvs = listeOuvertures(etat, n);
   // Épaisseur des murs : bande autour du contour intérieur (le contour mesuré est intérieur).
   const epTab = etat.epaisseurs || {};
-  const ep = (i) => (opt.mesureEp && i === opt.murActif ? (opt.mesureEp.valeur > 0 ? opt.mesureEp.valeur : 20) : (epTab[i] > 0 ? epTab[i] : 0));
+  const ep = (i) => (opt.mesureEp && i === opt.murActif ? (opt.mesureEp.valeur > 0 ? opt.mesureEp.valeur : 20) : (epTab[i] > 0 ? epTab[i] : epaisseurConnue(etat, i)));
   const avecBande = ferme && n >= 3 && Array.from({ length: n }, (_, i) => ep(i)).some((v) => v > 0);
 
   if (!n && !me && !avecPorte) {
@@ -331,6 +331,14 @@ export function seuilSVG(hauteur) {
     s += texteRouge(xa - 10, (yS + g) / 2 + 5, connu ? `${fmt(hauteur)} cm` : '? cm', 'end', 16);
   }
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 215" role="img" aria-label="Seuil de la porte, vue de l'extérieur">${s}</svg>`;
+}
+
+/** Épaisseur déjà connue du mur i avant l'étape « épaisseur » : celle de la porte d'entrée (mur 1), d'une ouverture mesurée sur ce mur, sinon celle de la porte d'entrée (provisoire). */
+export function epaisseurConnue(etat, i) {
+  if (i === 0 && etat.entree && etat.entree.epaisseurMur > 0) return etat.entree.epaisseurMur;
+  const o = (etat.ouvertures || []).find((x) => x.mur === i && x.epaisseur > 0);
+  if (o) return o.epaisseur;
+  return etat.entree && etat.entree.epaisseurMur > 0 ? etat.entree.epaisseurMur : 0; // provisoire : celle de la porte d'entrée, en attendant la mesure
 }
 
 /** Ouvertures à dessiner : la porte d'entrée (mur 1) puis celles des autres relevés. */

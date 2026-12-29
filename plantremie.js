@@ -2,7 +2,7 @@
 import { sommets } from './geometry.js';
 import { fleche, texteRouge, ROUGE } from './dessins.js';
 import { ptsPiece, repereCoin, origineTremie, polygoneTremie, contourLocal } from './tremie.js';
-import { fmt } from './plan.js';
+import { fmt, contourExterieur, epaisseurConnue } from './plan.js';
 
 const VIOLET = '#c792ea';
 const FONT = 'font-family="system-ui,sans-serif"';
@@ -14,15 +14,25 @@ const tourne = (p, a) => ({ x: p.x * Math.cos(a) - p.y * Math.sin(a), y: p.x * M
  * opt.mesure = { longueur, angle, focus } pour le côté en cours (mode contour) ; opt.fantome = côtés de fermeture proposés.
  */
 export function planTremieSVG(room, trOrig, mode, opt = {}) {
-  const tr = { ...trOrig, d1: trOrig.d1 ?? 0, d2: trOrig.d2 ?? 0 }; // dessin possible même si une distance manque encore
   const P = ptsPiece(room);
   const n = P.length;
+  // Distances pas encore saisies : on dessine une trémie EXEMPLE décalée des deux murs, pour bien voir ce qu'on mesure.
+  const ex = (() => {
+    const xs0 = P.map((p) => p.x), ys0 = P.map((p) => p.y);
+    const t = Math.min(Math.max(...xs0) - Math.min(...xs0), Math.max(...ys0) - Math.min(...ys0));
+    return { d1: t * 0.3, d2: t * 0.42, l: t * 0.42, h: t * 0.28 };
+  })();
+  const modeEx = mode === 'distances';
+  const tr = { ...trOrig, d1: trOrig.d1 > 0 ? trOrig.d1 : modeEx ? ex.d1 : 0, d2: trOrig.d2 > 0 ? trOrig.d2 : modeEx ? ex.d2 : 0 };
   const origine = origineTremie(room, tr);
   const poly = polygoneTremie(room, tr);
-  const tous = [...P];
+  // Épaisseur des murs (quand elle est connue) : bande autour du contour intérieur.
+  const epM = (i) => (room.epaisseurs && room.epaisseurs[i] > 0 ? room.epaisseurs[i] : epaisseurConnue(room, i));
+  const ext = P.length >= 3 && P.some((_, i) => epM(i) > 0) ? contourExterieur(P, epM) : null;
+  const tous = [...P, ...(ext || [])];
 
   // Trémie en cours de mesure : sommets déjà relevés, placés dans le repère de la pièce.
-  let partiel = null, rouge = null, fant = null;
+  let partiel = null, rouge = null, fant = null, exemple = null;
   const placer = (p) => {
     if (!origine) return p;
     const q = tourne(p, origine.cap);
@@ -43,6 +53,11 @@ export function planTremieSVG(room, trOrig, mode, opt = {}) {
     if (opt.fantome && opt.fantome.length) fant = sommets([...murs, ...opt.fantome]).pts.slice(murs.length).map(placer);
     tous.push(...partiel, ...(fant || []));
   } else if (poly) tous.push(...poly);
+  else if (modeEx && origine) {
+    const R = [{ x: 0, y: 0 }, { x: ex.l, y: 0 }, { x: ex.l, y: ex.h }, { x: 0, y: ex.h }].map((p) => { const q = tourne(p, origine.cap); return { x: q.x + origine.T0.x, y: q.y + origine.T0.y }; });
+    exemple = R;
+    tous.push(...R);
+  }
   else if (origine) tous.push(origine.T0);
 
   const xs = tous.map((p) => p.x), ys = tous.map((p) => p.y);
@@ -52,7 +67,9 @@ export function planTremieSVG(room, trOrig, mode, opt = {}) {
   const W = Math.max(...xs) + marge - minX, H = Math.max(...ys) + marge - minY;
   const Pt = (p) => `${r(p.x)},${r(p.y)}`;
 
-  let svg = `<polygon points="${P.map(Pt).join(' ')}" fill="rgba(76,194,255,.08)" stroke="#4cc2ff" stroke-width="${r(trait * 1.6)}" stroke-linejoin="round"/>`;
+  let svg = '';
+  if (ext) svg += `<path d="${ext.map((p, i) => (i ? 'L' : 'M') + Pt(p)).join(' ')} Z ${P.map((p, i) => (i ? 'L' : 'M') + Pt(p)).join(' ')} Z" fill="rgba(76,194,255,.30)" fill-rule="evenodd" stroke="#4cc2ff" stroke-width="${r(trait * 0.7)}" stroke-linejoin="round"/>`;
+  svg += `<polygon points="${P.map(Pt).join(' ')}" fill="rgba(76,194,255,.08)" stroke="#4cc2ff" stroke-width="${r(trait * 1.6)}" stroke-linejoin="round"/>`;
 
   // Les ouvertures de la pièce (porte d'entrée comprise) sur leurs murs, et le numéro de chaque mur : pour bien repérer les coins.
   const COUL = { porte: '#f0b429', fenetre: '#7fd6ff', ouverture: '#3fb97f' };
@@ -88,6 +105,13 @@ export function planTremieSVG(room, trOrig, mode, opt = {}) {
   // Trémie terminée.
   if (poly && mode !== 'contour') {
     svg += `<polygon points="${poly.map(Pt).join(' ')}" fill="rgba(199,146,234,.25)" stroke="${VIOLET}" stroke-width="${r(trait * 2)}" stroke-dasharray="${r(trait * 6)} ${r(trait * 4)}"/>`;
+  }
+
+  // Trémie exemple (distances pas encore données ou contour pas encore mesuré).
+  if (exemple) {
+    svg += `<polygon points="${exemple.map(Pt).join(' ')}" fill="rgba(199,146,234,.18)" stroke="${VIOLET}" stroke-width="${r(trait * 2)}" stroke-dasharray="${r(trait * 6)} ${r(trait * 4)}"/>`;
+    const cx = exemple.reduce((q, p) => q + p.x, 0) / 4, cy = exemple.reduce((q, p) => q + p.y, 0) / 4;
+    svg += `<text x="${r(cx)}" y="${r(cy + police * 0.3)}" fill="${VIOLET}" font-size="${r(police * 0.8)}" text-anchor="middle" pointer-events="none" ${FONT}>exemple de trémie</text>`;
   }
 
   // Les deux distances : du côté de la trémie aux deux murs du coin, flèches rouges perpendiculaires.
