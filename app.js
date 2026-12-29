@@ -1665,7 +1665,12 @@ function indexEtape(cible) {
 }
 
 function modifierPiece(k, cible = null) {
-  if (cible && cible.type === 'hauteur') { const P0 = salles(etat)[k]; if (P0.hauteurs && P0.hauteurs.plafond && P0.hauteurs.plafond.horizontal !== false) P0.hauteurs.plafond.horizontal = false; }
+  if (cible && cible.type === 'hauteur') { // la pièce passe en hauteurs mur par mur (certaines fiches n'ont pas encore de réglage de plafond)
+    const P0 = salles(etat)[k];
+    if (!P0.hauteurs) P0.hauteurs = {};
+    if (!P0.hauteurs.plafond) P0.hauteurs.plafond = { horizontal: false, valeur: (P0.hauteurs[0] && P0.hauteurs[0].valeur) || 250 };
+    else if (P0.hauteurs.plafond.horizontal !== false) P0.hauteurs.plafond.horizontal = false;
+  }
   const sl = salles(etat), n = sl.length;
   if (k !== n - 1) {
     sl.forEach((p, j) => { if (!p.nom || !p.nom.trim()) { p.nom = `Pièce ${j + 1}`; if (j === n - 1) etat.nom = p.nom; } });
@@ -1680,7 +1685,6 @@ function modifierPiece(k, cible = null) {
   }
   ajoutPiece = false; ouvChoisie = null; pieceChoisie = null; murChoisi = null; sousMenu = null;
   soloEp = cible && cible.type === 'epaisseur' ? cible.i : null;
-  if (cible && cible.type === 'hauteur' && etat.hauteurs.plafond && etat.hauteurs.plafond.horizontal !== false) etat.hauteurs.plafond.horizontal = false; // ce mur aura sa propre hauteur
   if (cible && cible.type === 'nouvelleOuv') {
     const o = nouvelleOuv(cible.i);
     etat.ouvertures.push(o);
