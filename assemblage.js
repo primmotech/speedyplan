@@ -228,7 +228,7 @@ function murGlobal(s, pose, i, face) {
 /** Murs de la pièce j alignés (à peu près) avec ceux des pièces précédentes : { auto, alertes }. */
 export function alignements(sl, ps, j, opt = {}) {
   const faces = opt.faces || ['int', 'ext'], tol = opt.tol ?? TOLERANCE_ALIGNEMENT;
-  const res = { auto: [], alertes: [] };
+  const res = { auto: [], alertes: [], ancres: [] };
   const Y = sl[j];
   if (!Y || !ps[j] || !Y.piece.ferme || Y.piece.murs.length < 3) return res;
   const et = etagesSalles(sl);
@@ -245,7 +245,8 @@ export function alignements(sl, ps, j, opt = {}) {
           if (A.u.x * B.u.x + A.u.y * B.u.y < 0.999) continue; // même sens, à moins d'environ 2,5°
           const mid = { x: (B.p.x + B.q.x) / 2, y: (B.p.y + B.q.y) / 2 };
           const d = (mid.x - A.p.x) * A.n.x + (mid.y - A.p.y) * A.n.y;
-          if (Math.abs(d) < 0.05 || Math.abs(d) > PORTEE_ALIGNEMENT) continue;
+          if (Math.abs(d) > PORTEE_ALIGNEMENT) continue;
+          if (Math.abs(d) < 0.05) { if (opt.ancres) res.ancres.push({ piece: i, murA: wi, murB: wj, n: A.n }); continue; }
           const pa = [0, A.len], pb = [B.p, B.q].map((t) => (t.x - A.p.x) * A.u.x + (t.y - A.p.y) * A.u.y).sort((x, y) => x - y);
           const trou = Math.max(0, Math.max(pa[0], pb[0]) - Math.min(pa[1], pb[1]));
           if (trou > 150) continue;
@@ -267,6 +268,12 @@ export function alignements(sl, ps, j, opt = {}) {
 export function aligner(sl, j, opt = {}) {
   const ps = poses(sl);
   const rap = alignements(sl, ps, j, opt);
+  if (opt.ancres) {
+    // un mur déjà aligné de l'autre côté de la pièce interdit de la glisser : l'écart doit être réglé en changeant ses dimensions
+    const libre = (m) => { const l = Math.hypot(m.v.x, m.v.y) || 1; return !rap.ancres.some((c) => Math.abs((c.n.x * m.v.x + c.n.y * m.v.y) / l) > 0.7); };
+    rap.bloques = rap.auto.filter((m) => !libre(m));
+    rap.auto = rap.auto.filter(libre);
+  }
   const Y = sl[j];
   if (!Y || !Y.lien || estRefTremie(Y.lien.ouv) || !rap.auto.length) return { ...rap, decalage: null, conflit: false };
   const X = sl[Y.lien.de], ov = X && ouvertureDe(X, Y.lien.ouv);
@@ -325,7 +332,7 @@ function dansPolygone(p, poly) {
  */
 export function deplacerMur(room, w, delta) {
   const murs = room.piece.murs, n = murs.length;
-  if (n < 4 || w < 1 || w > n - 2) return false; // le mur 1 et le dernier tiennent le coin de départ
+  if (n < 4 || w < 1 || w > n - 1) return false; // le mur 1 porte la porte d'entrée et fixe le repère
   const P = analyser(murs, true).pts.slice(0, n);
   const at = (k) => P[((k % n) + n) % n];
   const dir = (k) => { const p = at(k), q = at(k + 1), L = Math.hypot(q.x - p.x, q.y - p.y) || 1; return { x: (q.x - p.x) / L, y: (q.y - p.y) / L }; };
@@ -340,18 +347,19 @@ export function deplacerMur(room, w, delta) {
   const A = coupe(at(w - 1), dir(w - 1)), B = coupe(at(w + 1), dir(w + 1));
   if (!A || !B) return false;
   const N = P.map((p) => ({ ...p }));
-  N[w] = A; N[w + 1] = B;
+  N[w] = A; N[(w + 1) % n] = B;
   const anciens = murs.map((m) => m.longueur);
   const longs = {};
-  for (const k of [w - 1, w, w + 1]) longs[k] = Math.hypot(N[(k + 1) % n].x - N[k].x, N[(k + 1) % n].y - N[k].y);
+  for (const k0 of [w - 1, w, w + 1]) { const k = (k0 + n) % n; longs[k] = Math.hypot(N[(k + 1) % n].x - N[k].x, N[(k + 1) % n].y - N[k].y); }
   if (Object.values(longs).some((l) => !(l > 5))) return false;
   for (const k of Object.keys(longs)) murs[k].longueur = r2(longs[k]);
   const chk = analyser(murs, true).pts;
   if (Math.hypot(chk[n].x - chk[0].x, chk[n].y - chk[0].y) > 1) { murs.forEach((m, i) => { m.longueur = anciens[i]; }); return false; }
   // Les ouvertures et hauteurs mesurées depuis le coin gauche d'un mur dont le coin de départ a bougé gardent leur place réelle.
-  for (const k of [w, w + 1]) {
+  for (const k of [w, (w + 1) % n]) {
     const s = (N[k].x - P[k].x) * dir(k).x + (N[k].y - P[k].y) * dir(k).y;
     if (Math.abs(s) < 1e-6) continue;
+    if (k === 0 && room.entree && room.entree.porte && room.entree.porte.distanceCoinGauche != null) room.entree.porte.distanceCoinGauche = r2(Math.max(0, room.entree.porte.distanceCoinGauche - s));
     for (const o of room.ouvertures || []) if (o.mur === k && o.distanceCoinGauche != null) o.distanceCoinGauche = r2(Math.max(0, o.distanceCoinGauche - s));
     const h = room.hauteurs && room.hauteurs[k];
     if (h && h.constante === false) for (const p of h.points || []) if (p.x != null) p.x = r2(Math.max(0, p.x - s));
@@ -365,42 +373,51 @@ export function deplacerMur(room, w, delta) {
  * Tous les écarts de moins de tol cm. Modifie sl (les liens et les murs des pièces). Renvoie un rapport.
  */
 export function reajusterEtage(sl, niveau, tol = TOLERANCE_REALIGNEMENT) {
-  const rap = { deplacees: [], murs: [], impossibles: [], conflits: 0 };
+  const rap = { deplacees: [], murs: [], impossibles: [], conflits: 0, proches: [] };
   const et = etagesSalles(sl);
   const idx = sl.map((_, j) => j).filter((j) => et[j] === niveau);
+  // 1) façades : on glisse les pièces, sauf quand un mur déjà aligné de l'autre côté l'interdit (réglé à l'étape 2)
   for (let tour = 0; tour < 2; tour++) {
     for (const j of idx) {
       const Y = sl[j];
       if (!Y.lien || estRefTremie(Y.lien.ouv)) continue;
-      const r = aligner(sl, j, { faces: ['ext'], tol });
+      const r = aligner(sl, j, { faces: ['ext'], tol, ancres: true });
       if (r.conflit && tour === 1) rap.conflits++;
       if (r.applique && (Math.abs(r.applique.along) > 0.05 || Math.abs(r.applique.normal) > 0.05)) rap.deplacees.push({ piece: j, ...r.applique });
     }
   }
+  // 2) il reste des murs en prolongement qui ne coïncident pas : on change les distances intérieures (on déplace un mur de la pièce)
   const vus = new Set();
-  for (let tour = 0; tour < 12; tour++) {
+  for (let tour = 0; tour < 20; tour++) {
     let change = false;
     for (const j of idx) {
       const ps = poses(sl);
-      const polys = polygones(sl, ps);
       if (!ps[j]) continue;
-      const m = alignements(sl, ps, j, { faces: ['int'], tol }).auto.find((x) => Math.abs(x.d) > 0.05 && !vus.has(`${x.piece}:${x.murA}:${j}:${x.murB}`));
+      const polys = polygones(sl, ps);
+      let m = null, face = null;
+      for (const f of ['ext', 'int']) {
+        m = alignements(sl, ps, j, { faces: [f], tol }).auto.find((x) => Math.abs(x.d) > 0.05 && !vus.has(`${x.piece}:${x.murA}:${j}:${x.murB}`));
+        if (m) { face = f; break; }
+      }
       if (!m) continue;
-      const cle = `${m.piece}:${m.murA}:${j}:${m.murB}`;
-      vus.add(cle);
+      vus.add(`${m.piece}:${m.murA}:${j}:${m.murB}`);
+      const nB = murGlobal(sl[j], ps[j], m.murB, 'int').n;
       const options = [
-        { salle: j, mur: m.murB, delta: (m.v.x * murGlobal(sl[j], ps[j], m.murB, 'int').n.x + m.v.y * murGlobal(sl[j], ps[j], m.murB, 'int').n.y) },
+        { salle: j, mur: m.murB, delta: m.v.x * nB.x + m.v.y * nB.y },
         { salle: m.piece, mur: m.murA, delta: m.d },
       ];
       let fait = false;
       for (const o of options) {
-        if (estFacade(sl, ps, polys, et, o.salle, o.mur)) continue; // on ne touche pas aux façades
+        if (face === 'int' && estFacade(sl, ps, polys, et, o.salle, o.mur)) continue; // un mur intérieur : on ne touche pas aux façades
         if (deplacerMur(sl[o.salle], o.mur, o.delta)) { rap.murs.push({ piece: o.salle, mur: o.mur, delta: r2(o.delta) }); fait = change = true; break; }
       }
       if (!fait) rap.impossibles.push({ pieceA: m.piece, murA: m.murA, pieceB: j, murB: m.murB, d: r2(m.d) });
     }
     if (!change) break;
   }
+  // 3) murs en prolongement mais écartés de plus que la tolérance : on les signale
+  const ps = poses(sl);
+  for (const j of idx) for (const m of alignements(sl, ps, j, { faces: ['ext'], tol }).alertes) rap.proches.push({ pieceA: m.piece, murA: m.murA, pieceB: j, murB: m.murB, d: r2(m.d) });
   return rap;
 }
 

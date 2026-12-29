@@ -1659,18 +1659,21 @@ function carteSelection(sl) {
 }
 
 /** Réaligne tous les murs de l'étage : façades d'abord (on déplace les pièces), puis murs intérieurs (distances intérieures). */
-function realigner(niveau, maj) {
+function realigner(niveau, maj, tol = TOLERANCE_REALIGNEMENT) {
   const sl = salles(etat);
-  avantRealign = JSON.stringify(etat);
-  const rap = reajusterEtage(sl, niveau, TOLERANCE_REALIGNEMENT);
+  const frais = !avantRealign;
+  if (frais) avantRealign = JSON.stringify(etat);
+  const rap = reajusterEtage(sl, niveau, tol);
   const L = [];
   for (const d of rap.deplacees) L.push(`« ${esc(nomP(d.piece))} » déplacée de ${texteDecalage({ along: d.along, normal: d.normal })} pour aligner sa façade.`);
   for (const m of rap.murs) L.push(`Mur ${m.mur + 1} de « ${esc(nomP(m.piece))} » déplacé de ${fmt(Math.abs(m.delta))} cm ${m.delta > 0 ? 'vers l\'extérieur' : 'vers l\'intérieur'} (ses murs voisins sont ajustés).`);
   for (const i of rap.impossibles) L.push(`Non réglé : mur ${i.murA + 1} de « ${esc(nomP(i.pieceA))} » et mur ${i.murB + 1} de « ${esc(nomP(i.pieceB))} » (${fmt(Math.abs(i.d))} cm) : ce sont des façades ou des murs de départ, qu'on ne touche pas.`);
+  for (const p of rap.proches) L.push(`Presque en prolongement, mais écartés de ${fmt(Math.abs(p.d))} cm (plus que ${fmt(tol)} cm) : mur ${p.murA + 1} de « ${esc(nomP(p.pieceA))} » et mur ${p.murB + 1} de « ${esc(nomP(p.pieceB))} ».`);
+  const plusLarge = rap.proches.some((p) => Math.abs(p.d) <= 10) && tol < 10;
   if (rap.conflits) L.push('Certaines façades demandent des déplacements contraires : vérifiez vos mesures.');
   const rien = !rap.deplacees.length && !rap.murs.length;
-  rapportRealign = `<div class="carte"><p class="resume"><b>${rien ? 'Rien à réaligner : les murs en prolongement le sont déjà (à moins de 5 cm près).' : 'Étage réaligné (écarts de moins de 5 cm).'}</b>${L.length ? '<br>' + L.join('<br>') : ''}</p>${rien ? '' : '<div class="lignes"><button id="bRealignAnnule" type="button" class="sec">Annuler le réalignement</button></div>'}</div>`;
-  if (rien) avantRealign = null;
+  if (rien && frais) avantRealign = null;
+  rapportRealign = `<div class="carte"><p class="resume"><b>${rien ? `Rien à réaligner : les murs en prolongement le sont déjà (écarts de moins de ${fmt(tol)} cm).` : `Étage réaligné (écarts de moins de ${fmt(tol)} cm).`}</b>${L.length ? '<br>' + L.join('<br>') : ''}</p>${plusLarge ? '<div class="lignes" style="margin-top:8px"><button id="bRealign10" type="button">Réaligner aussi jusqu\'à 10 cm</button></div>' : ''}${avantRealign ? '<div class="lignes" style="margin-top:8px"><button id="bRealignAnnule" type="button" class="sec">Annuler le réalignement</button></div>' : ''}</div>`;
   sauver();
   alignFait = true; alignInfo = ''; alignAlertes = [];
   maj();
@@ -1746,6 +1749,8 @@ function etapePieces() {
     lierFichier();
     const bra = $('#bRealign');
     if (bra) bra.addEventListener('click', () => realigner(niveauVu, maj));
+    const b10 = $('#bRealign10');
+    if (b10) b10.addEventListener('click', () => realigner(niveauVu, maj, 10));
     const bru = $('#bRealignAnnule');
     if (bru) bru.addEventListener('click', () => { if (avantRealign) { etat = depuis(JSON.parse(avantRealign)) || etat; sauver(); } rapportRealign = ''; avantRealign = null; alignFait = true; maj(); });
     const bs = $('#bSuppr');

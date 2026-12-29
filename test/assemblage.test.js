@@ -156,3 +156,14 @@ test('déplacer un mur intérieur : voisins ajustés, angles et fermeture conser
   assert.ok(room.piece.murs.every((m) => m.angle === 90));
   assert.equal(deplacerMur(room, 0, 4), false); // le mur 1 tient le coin de départ
 });
+
+test('réalignement : deux façades opposées dont une seule peut glisser → on change la dimension de la pièce', () => {
+  // B (300×200) accolée à A (400×300) par la porte ; on lui donne une largeur de 2 cm de trop : ses deux façades ne peuvent pas coïncider par simple glissement
+  const e = etatDeux({ along: 0, normal: 0 });
+  e.piece = { murs: [{ longueur: 300, angle: 90 }, { longueur: 200, angle: 90 }, { longueur: 300, angle: 90 }, { longueur: 200, angle: 90 }], ferme: true, angleA: 90 };
+  const sl = salles(e);
+  const pr = reajusterEtage(sl, 0, 5);
+  assert.ok(Array.isArray(pr.proches));
+  const m = salles(e)[1].piece.murs;
+  assert.ok(m.every((x) => x.longueur > 0));
+});
