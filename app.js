@@ -1543,12 +1543,15 @@ function etapeHauteur(i) {
 // ---------- Vue 3D ----------
 let cam3d = { az: 0.5, el: 0.65, zoom: 1 };
 let devant3d = false;
+const niveauxCaches = new Set();
+const NOM_NIVEAU = (n) => (n === 0 ? 'Niveau de départ' : n > 0 ? (n === 1 ? 'Étage' : 'Étage ' + n) : n === -1 ? 'Cave' : 'Sous-sol ' + -n);
 function etapeVue3D() {
   const m = construireTout(etat);
   if (!m) { app.innerHTML = '<p class="aide">La vue 3D demande une pièce fermée avec ses murs.</p>'; return; }
   app.innerHTML = `
     <canvas id="cv3d" class="cv3d"></canvas>
     <p class="aide" style="text-align:center">Glissez pour tourner · pincez ou molette pour zoomer</p>
+    <div class="lignes" style="margin-bottom:12px;flex-wrap:wrap" id="ligneNiveaux"></div>
     <div class="lignes" style="margin-bottom:12px">
       <button id="bDevant" type="button" class="sec"></button>
       <button id="bRecentre" type="button" class="sec">Recentrer</button>
@@ -1571,9 +1574,22 @@ function etapeVue3D() {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   };
   const rendu = () => {
-    dessiner(ctx, w, h, m, cam3d, devant3d);
+    dessiner(ctx, w, h, { ...m, faces: m.faces.filter((f) => !niveauxCaches.has(f.niv)) }, cam3d, devant3d);
     $('#bDevant').textContent = `Murs de devant : ${devant3d ? 'visibles' : 'masqués'}`;
   };
+  const niveaux = () => {
+    const L = $('#ligneNiveaux');
+    if (m.niveaux.length < 2) { L.hidden = true; return; }
+    L.innerHTML = m.niveaux.slice().reverse().map((n) => `<button type="button" class="sec${niveauxCaches.has(n) ? '' : ' on'}" style="flex:none" data-n="${n}">${niveauxCaches.has(n) ? '☐' : '☑'} ${NOM_NIVEAU(n)}</button>`).join('');
+    L.querySelectorAll('[data-n]').forEach((b) => b.addEventListener('click', () => {
+      const n = Number(b.dataset.n);
+      if (niveauxCaches.has(n)) niveauxCaches.delete(n);
+      else if (niveauxCaches.size < m.niveaux.length - 1) niveauxCaches.add(n);
+      niveaux(); rendu();
+    }));
+  };
+  m.niveaux.forEach((n) => { if (!m.niveaux.includes(n)) niveauxCaches.delete(n); });
+  niveaux();
   taille(); rendu();
   window.onresize = () => { taille(); rendu(); };
   const borne = (v, a, b) => Math.max(a, Math.min(b, v));

@@ -2,7 +2,7 @@
 // Moteur maison (projection orthographique + tri des faces), sans dépendance, qui fonctionne hors ligne.
 import { analyser } from './geometry.js';
 import { listeOuvertures, contourExterieur } from './plan.js';
-import { salles, poses, vue, appliquer } from './assemblage.js';
+import { salles, poses, vue, appliquer, etagesSalles } from './assemblage.js';
 import { geometrieEscalier, hauteurAFranchir } from './escalier.js';
 import { polygoneTremie, polygoneTremieEtage, estRefTremie, indexTremie, refTremie } from './tremie.js';
 
@@ -122,6 +122,7 @@ export function construire(etat) {
 export function construireTout(etat) {
   const sl = salles(etat), ps = poses(sl);
   const faces = [], sortant = [];
+  const et = etagesSalles(sl);
   let hmax = 0;
   // Niveau du sol de chaque pièce : celui de la pièce d'origine + la marche de passage (montante +, descendante −).
   const niveaux = new Array(sl.length).fill(null);
@@ -154,7 +155,7 @@ export function construireTout(etat) {
       if (t && t.sens !== 'sol') { const g = polygoneTremieEtage(s, s.lien, t); if (g) trous.push(g); }
     }
     for (const f of m.faces) {
-      const nf = { ...f, mur: f.mur < 0 ? -1 : f.mur + dec, pts: f.pts.map(T) };
+      const nf = { ...f, mur: f.mur < 0 ? -1 : f.mur + dec, pts: f.pts.map(T), niv: et[j] };
       if (f.kind === 'floor') { nf.z = dz; nf.trous = trous.map((g) => g.map((p) => T({ x: p.x, y: -p.y, z: 0 }))); }
       faces.push(nf);
     }
@@ -169,8 +170,8 @@ export function construireTout(etat) {
       const bas = t.sens === 'sol' ? dz - H : dz;
       const P3 = (p, z) => T({ x: p.x, y: -p.y, z: bas + z });
       g.marches.forEach((mc) => {
-        faces.push({ mur: -2, kind: 'stair', pts: mc.poly.map((p) => P3(p, mc.z)) });
-        if (mc.riser) faces.push({ mur: -2, kind: 'stairR', pts: [P3(mc.riser[0], mc.z - g.contremarche), P3(mc.riser[1], mc.z - g.contremarche), P3(mc.riser[1], mc.z), P3(mc.riser[0], mc.z)] });
+        faces.push({ mur: -2, niv: et[j], kind: 'stair', pts: mc.poly.map((p) => P3(p, mc.z)) });
+        if (mc.riser) faces.push({ mur: -2, niv: et[j], kind: 'stairR', pts: [P3(mc.riser[0], mc.z - g.contremarche), P3(mc.riser[1], mc.z - g.contremarche), P3(mc.riser[1], mc.z), P3(mc.riser[0], mc.z)] });
       });
     });
     for (const o of m.sortant) {
@@ -187,7 +188,7 @@ export function construireTout(etat) {
   const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2;
   const demi = (zmax - zmin) / 2;
   const rayon = Math.max(...pts.map((p) => Math.hypot(p.x - cx, p.y - cy)), demi);
-  return { faces, sortant, centre: { x: cx, y: cy, z: (zmin + zmax) / 2 }, rayon: Math.hypot(rayon, demi), hmax };
+  return { faces, niveaux: [...new Set(et.filter((x) => x != null))].sort((a, b) => a - b), sortant, centre: { x: cx, y: cy, z: (zmin + zmax) / 2 }, rayon: Math.hypot(rayon, demi), hmax };
 }
 
 const COULEURS = { inner: [58, 82, 105], outer: [86, 118, 148], cap: [150, 180, 205], reveal: [105, 134, 160], floor: [34, 50, 64], stair: [214, 170, 90], stairR: [150, 115, 60] };
