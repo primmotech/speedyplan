@@ -176,16 +176,51 @@ function hauteurPour(i) {
   return h.valeur > 0 ? h.valeur : 250;
 }
 
+// ---------- Type de l'ouverture d'entrée de la première pièce ----------
+const typeEntree = () => (etat.entree.porte && etat.entree.porte.type) || 'porte';
+const entreeNom = () => ({ porte: { la: 'la porte', de: 'de la porte' }, fenetre: { la: 'la fenêtre', de: 'de la fenêtre' }, ouverture: { la: 'l\'ouverture', de: 'de l\'ouverture' } }[typeEntree()]);
+
+function etapeTypeEntree() {
+  const p = etat.entree.porte, courant = typeEntree();
+  app.innerHTML = `
+    <div class="plan" id="dessin">${murFace({ longueur: ctxMur(0, 'entree').longueur, ouvs: ctxMur(0, 'entree').ouvs, hauteur: ctxMur(0, 'entree').hauteur, titre: 'Mur 1' })}</div>
+    <p class="aide">Par où entrez-vous dans cette première pièce ? Quel type d'ouverture est-ce ?</p>
+    <div class="types">
+      ${['porte', 'fenetre', 'ouverture'].map((t) => `<button type="button" data-t="${t}" class="${courant === t && p.type ? 'on' : ''}">${pictogramme(t)}<span>${t === 'ouverture' ? 'Ouverture sans porte ni fenêtre' : LIBELLE[t]}</span></button>`).join('')}
+    </div>`;
+  app.querySelectorAll('[data-t]').forEach((b) => b.addEventListener('click', () => {
+    const t = b.dataset.t;
+    if (p.type !== t) {
+      p.type = t;
+      p.mode = t === 'porte' ? 'battante' : t === 'fenetre' ? 'fixe' : null;
+      if (t !== 'fenetre') p.allege = null;
+    }
+    sauver();
+    aller(etat.etape + 1);
+  }));
+}
+
+/** Hauteur d'allège de l'ouverture d'entrée, quand c'est une fenêtre. */
+function etapeAllegeEntree() {
+  ecranMesure({
+    aide: 'Mesurez la hauteur d\'allège : du sol au bas de la fenêtre.',
+    dessin: () => porteFace('hauteur', porte(), ctxMur(0, 'entree')),
+    corps: champ('Hauteur d\'allège (cm)', 'entree.porte.allege', 'num plein'),
+  });
+}
+
 // ---------- Parcours ----------
 const ETAPES_BASE = [
   { t: 'Adresse', f: etapeAdresse },
   { t: 'Orientation', f: etapeBoussole },
   { t: 'Seuil', f: etapeSeuil },
   { t: 'Nom de la pièce', f: etapeNomPiece },
+  { t: 'Type de l\'ouverture d\'entrée', f: etapeTypeEntree },
   { t: 'Épaisseur du mur', f: etapeEpaisseur },
-  { t: 'Position de la porte', f: () => etapePorteMesure('distance', 'Du coin gauche au bord gauche de la porte (cm)', 'entree.porte.distanceCoinGauche', 'À l\'intérieur, face à la porte : le coin gauche est celui que vous avez à votre main gauche. C\'est aussi le coin où vous finirez la mesure.') },
-  { t: 'Largeur de la porte', f: () => etapePorteMesure('largeur', 'Largeur de la porte (cm)', 'entree.porte.largeur', 'Mesurez la largeur de la porte, cadre compris ou non, comme vous le souhaitez, mais toujours pareil.') },
-  { t: 'Hauteur de la porte', f: () => etapePorteMesure('hauteur', 'Hauteur de la porte (cm)', 'entree.porte.hauteur', 'Mesurez la hauteur de la porte, du sol au haut du cadre.') },
+  { t: 'Position de la porte', f: () => etapePorteMesure('distance', `Du coin gauche au bord gauche ${entreeNom().de} (cm)`, 'entree.porte.distanceCoinGauche', `À l'intérieur, face à ${entreeNom().la} : le coin gauche est celui que vous avez à votre main gauche. C\'est aussi le coin où vous finirez la mesure.`) },
+  { t: 'Largeur de la porte', f: () => etapePorteMesure('largeur', `Largeur ${entreeNom().de} (cm)`, 'entree.porte.largeur', `Mesurez la largeur ${entreeNom().de}, cadre compris ou non, comme vous le souhaitez, mais toujours pareil.`) },
+  { t: 'Hauteur de la porte', f: () => etapePorteMesure('hauteur', `Hauteur ${entreeNom().de} (cm)`, 'entree.porte.hauteur', typeEntree() === 'fenetre' ? 'Mesurez la hauteur de la fenêtre : du bas au haut du cadre.' : `Mesurez la hauteur ${entreeNom().de}, du sol au haut du cadre.`) },
+  { t: 'Allège', f: etapeAllegeEntree },
   { t: 'Vitrage', f: etapeVitrage },
   { t: 'Ouverture', f: etapeOuverture },
   { t: 'Murs', f: etapeMurs },
@@ -258,7 +293,11 @@ const ETAPES_ETAGE = () => [
 
 /** Liste des écrans : le parcours de base, puis les ouvertures de chaque mur une fois le contour fermé. */
 function parcours() {
-  const P = etat.lien ? (estRefTremie(etat.lien.ouv) ? ETAPES_ETAGE() : ETAPES_SUITE()).slice() : ETAPES_BASE.slice();
+  let P = etat.lien ? (estRefTremie(etat.lien.ouv) ? ETAPES_ETAGE() : ETAPES_SUITE()).slice() : ETAPES_BASE.slice();
+  if (!etat.lien) { // les écrans qui dépendent du type de l'ouverture d'entrée
+    const ty = typeEntree();
+    P = P.filter((e) => !(e.t === 'Allège' && ty !== 'fenetre') && !(e.t === 'Vitrage' && ty !== 'porte') && !(e.t === 'Ouverture' && ty !== 'porte'));
+  }
   const n = etat.piece.murs.length;
   if (!etat.piece.ferme || n < 3) return P;
   for (let i = 0; i < n; i++) {
@@ -562,7 +601,7 @@ function etapeSeuil() {
 // ---------- Porte et mur d'entrée ----------
 function etapeEpaisseur() {
   ecranMesure({
-    aide: 'Vous venez d\'entrer. Mesurez l\'épaisseur du mur d\'entrée, dans l\'embrasure de la porte : c\'est la flèche rouge.',
+    aide: `Vous venez d'entrer. Mesurez l'épaisseur du mur d'entrée, dans l'embrasure ${etat.lien ? 'de la porte' : entreeNom().de} : c'est la flèche rouge.`,
     dessin: () => murEpaisseur(etat.entree.epaisseurMur),
     corps: champ('Épaisseur du mur (cm)', 'entree.epaisseurMur', 'num'),
   });
