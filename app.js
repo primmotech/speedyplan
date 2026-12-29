@@ -1914,7 +1914,7 @@ function carteSelection(sl) {
   if (sousMenu === 'ouv') {
     const el = [];
     if (murChoisi === 0) {
-      const lib = S.lien ? (estRefTremie(S.lien.ouv) ? `Le départ depuis la trémie de « ${esc(nomP(S.lien.de))} »` : `L'ouverture partagée avec « ${esc(nomP(S.lien.de))} »`) : 'La porte d\'entrée';
+      const lib = S.lien ? (estRefTremie(S.lien.ouv) ? `Le départ depuis la trémie de « ${esc(nomP(S.lien.de))} »` : `L'ouverture partagée avec « ${esc(nomP(S.lien.de))} »`) : (() => { const t = S.entree && S.entree.porte && S.entree.porte.type; return t && t !== 'porte' ? `La première ouverture · ${LIBELLE[t].toLowerCase()}` : 'La porte d\'entrée'; })();
       el.push(btn('data-elem="entree"', lib));
     }
     surMur.forEach(({ o }, j) => el.push(btn(`data-oi="${j}"`, `${nomO(o, j)}${o.largeur > 0 ? ' · ' + fmt(o.largeur) + ' cm' : ''}`)));
