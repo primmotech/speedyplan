@@ -288,6 +288,8 @@ function barre() {
   const bt = $('#b3d');
   bt.hidden = P[i].t === 'Vue 3D' || !salles(etat).some((s) => s.piece.ferme && s.piece.murs.length >= 3);
   bt.textContent = en3d ? '✕ Fermer' : '3D';
+  const b2 = $('#b2d');
+  b2.hidden = bt.hidden && !en3d || !P.some((e) => e.t === 'Pièces') || (P[i].t === 'Pièces' && !en3d);
   $('#prec').disabled = i === 0;
   $('#suiv').disabled = i === P.length - 1;
   document.documentElement.style.setProperty('--hh', `${$('header').offsetHeight}px`);
@@ -328,6 +330,7 @@ function ouvrir3d() {
   barre();
   window.scrollTo(0, 0);
 }
+$('#b2d').addEventListener('click', () => { en3d = false; versEtape('Pièces'); });
 $('#b3d').addEventListener('click', () => { if (en3d) rendre(); else ouvrir3d(); });
 
 function rendre() {
@@ -1391,10 +1394,14 @@ function etapeVue3D() {
       <button id="bDevant" type="button" class="sec"></button>
       <button id="bRecentre" type="button" class="sec">Recentrer</button>
     </div>
-    <div class="lignes" style="margin-bottom:12px"><button id="bPlan2d" type="button">Retour au plan 2D · modifier une pièce</button></div>
+    <div class="lignes" style="margin-bottom:12px"><button id="bPlan2d" type="button">Plan 2D · modifier une pièce</button></div>
+    <div class="lignes" style="margin-bottom:12px" id="ligneFermer"></div>
     <div class="lignes" style="margin-bottom:12px"><button id="bPng3d" type="button" class="sec">Télécharger PNG</button></div>`;
-  $('#bPlan2d').addEventListener('click', () => { if (en3d) rendre(); else versEtape('Pièces'); });
-  if (en3d) $('#bPlan2d').textContent = 'Retour à l\'écran précédent';
+  $('#bPlan2d').addEventListener('click', () => { en3d = false; versEtape('Pièces'); });
+  if (en3d) {
+    $('#ligneFermer').innerHTML = '<button id="bFermer3d" type="button" class="sec">Retour à l\'écran précédent</button>';
+    $('#bFermer3d').addEventListener('click', () => rendre());
+  }
   const cv = $('#cv3d');
   const ctx = cv.getContext('2d');
   let w = 0, h = 0;
