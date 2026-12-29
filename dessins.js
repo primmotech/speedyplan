@@ -320,6 +320,7 @@ export const porteOuverture = (p) => ouvertureHaut({ type: 'porte', mode: 'batta
 /** Vue de dessus : la rue, le bien, la porte. La flèche rouge est la visée ; l'arc rouge est l'angle depuis le nord. */
 export function boussole(azimut) {
   const px = 150, py = 232;
+  let vb = [0, 0, 300, 262]; // zone visible, agrandie si la lettre N sort du dessin
   let s = `<rect x="0" y="205" width="300" height="55" fill="url(#hach)" opacity=".6"/><line x1="0" y1="205" x2="300" y2="205" stroke="${C.doux}" stroke-width="2"/>`;
   s += `<text x="12" y="252" fill="${C.doux}" font-size="12" ${FONT}>rue</text>`;
   s += `<rect x="85" y="25" width="130" height="120" fill="${C.creux}" stroke="${C.mur}" stroke-width="3"/>`;
@@ -329,7 +330,7 @@ export function boussole(azimut) {
   if (azimut != null) {
     const a = azimut * Math.PI / 180;
     const nx = -Math.sin(a), ny = -Math.cos(a); // le nord, sur ce dessin
-    const L = 120;
+    const L = 110;
     s += `<line x1="${px}" y1="${py}" x2="${r(px + nx * L)}" y2="${r(py + ny * L)}" stroke="${C.texte}" stroke-width="2" stroke-dasharray="6 4"/>`;
     s += `<text x="${r(px + nx * (L + 14))}" y="${r(py + ny * (L + 14) + 5)}" fill="${C.texte}" font-size="15" font-weight="700" text-anchor="middle" ${FONT}>N</text>`;
     if (azimut > 0.5) {
@@ -340,9 +341,14 @@ export function boussole(azimut) {
       s += texteRouge(px - Math.sin(m) * (R + 18), py - Math.cos(m) * (R + 18) + 5, `${Math.round(azimut)}°`, 'middle', 15);
     }
   }
+  if (azimut != null) {
+    const a2 = azimut * Math.PI / 180, nX = px - Math.sin(a2) * 124, nY = py - Math.cos(a2) * 124;
+    const x0 = Math.min(0, nX - 16), x1 = Math.max(300, nX + 16), y0 = Math.min(0, nY - 18), y1 = Math.max(262, nY + 18);
+    vb = [x0, y0, x1 - x0, y1 - y0];
+  }
   s += fleche(px, py - 10, px, 156, 4, 13);
   if (azimut == null) s += texteRouge(px + 12, 185, '? °', 'start', 18);
-  return enveloppe('0 0 300 262', s, 'Direction visée vers la porte');
+  return enveloppe(vb.map(r).join(' '), s, 'Direction visée vers la porte');
 }
 
 /** Coupe verticale au passage d'une porte entre deux pièces : la flèche rouge est la marche (montante ou descendante). */
