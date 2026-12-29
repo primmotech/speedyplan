@@ -133,3 +133,21 @@ test('étage à deux pièces : façades puis murs intérieurs, sans erreur, et d
   const minY = (j) => Math.min(...p[j].map((q) => q.y));
   assert.ok(Math.abs((minY(3) - minY(1))) < 0.2, 'les deux étages sont alignés');
 });
+
+test('cave : alignée sur le rez comme un étage, et ses murs montent jusqu\'au sol du rez', () => {
+  const rect = (a, b) => ({ murs: [{ longueur: a, angle: 90 }, { longueur: b, angle: 90 }, { longueur: a, angle: 90 }, { longueur: b, angle: 90 }], ferme: true, angleA: 90 });
+  const ep = { 0: 20, 1: 20, 2: 20, 3: 20 };
+  const hh = (v) => [0, 1, 2, 3].reduce((o, i) => ({ ...o, [i]: { constante: true, valeur: v[i], points: [] } }), {});
+  const rez = { piece: rect(400, 300), entree: { epaisseurMur: 20, porte: null }, ouvertures: [], nbOuv: {}, epaisseurs: ep, lien: null, hauteurs: hh([250, 250, 250, 250]),
+    tremies: [{ sens: 'sol', coin: 0, d1: 100, d2: 100, angle: 0, plancher: 25, contour: { murs: [{ longueur: 100, angle: 90 }, { longueur: 100, angle: 90 }, { longueur: 100, angle: 90 }, { longueur: 100, angle: 90 }], ferme: true, angleA: 90 } }] };
+  const etat = { adresse: {}, azimut: 0, pieces: [rez], piece: rect(400, 300), entree: { epaisseurMur: 20, porte: null }, ouvertures: [], nbOuv: {}, epaisseurs: ep, hauteurs: hh([230, 200, 230, 230]), tremies: [], lien: { de: 0, ouv: 't0', d1: 100, d2: 103, angle: 0 } };
+  const sl = salles(etat);
+  const p = polygones(sl, poses(sl));
+  const avant = Math.abs(Math.min(...p[1].map((q) => q.x)) - Math.min(...p[0].map((q) => q.x)));
+  assert.ok(avant > 2.9);
+  const rap = alignerSurDessous(sl, -1, 5, {});
+  const p2 = polygones(sl, poses(sl));
+  assert.ok(Math.abs(Math.min(...p2[1].map((q) => q.x)) - Math.min(...p2[0].map((q) => q.x))) < 0.2);
+  assert.ok(rap.cave);
+  assert.equal(sl[1].hauteurs[1].valeur, 230); // monte à la hauteur max de la cave, pas à celle du rez
+});

@@ -234,7 +234,7 @@ function etapeNomPiece() {
   }));
   if (etat.lien) {
     app.insertAdjacentHTML('beforeend', '<div class="lignes" style="margin-top:24px"><button id="bAnnulPiece" type="button" class="danger">Annuler cette pièce</button></div>');
-    $('#bAnnulPiece').addEventListener('click', () => { if (confirm('Annuler cette pièce et revenir à la précédente ?')) annulerPiece(); });
+    $('#bAnnulPiece').addEventListener('click', () => { confirmer('Annuler cette pièce et revenir à la précédente ?', 'Oui, annuler').then((ok) => { if (ok) annulerPiece(); }); });
   }
   const c = $('[data-k="nom"]');
   c.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); aller(etat.etape + 1); } });
@@ -302,8 +302,11 @@ function parcours() {
 function barre() {
   const P = parcours();
   const i = Math.min(etat.etape, P.length - 1);
-  $('#progres').innerHTML = `<i style="width:${Math.round(((i + 1) / P.length) * 100)}%"></i>`;
-  $('#titreEtape').innerHTML = `<b>${etat.pieces.length || etat.nom ? `${esc(nomSalle(salles(etat)[etat.pieces.length], etat.pieces.length))} · ` : ''}${P[i].t}</b> <span>${i + 1} / ${P.length}</span>`;
+  // Tant que le contour n'est pas fermé, on ne connaît pas encore tous les écrans (ouvertures de chaque mur, épaisseurs, plafond, trémies…) : le total est une estimation.
+  const incomplet = !(etat.piece.ferme && etat.piece.murs.length >= 3);
+  const total = incomplet ? P.length + 14 : P.length;
+  $('#progres').innerHTML = `<i style="width:${Math.round(((i + 1) / total) * 100)}%"></i>`;
+  $('#titreEtape').innerHTML = `<b>${etat.pieces.length || etat.nom ? `${esc(nomSalle(salles(etat)[etat.pieces.length], etat.pieces.length))} · ` : ''}${P[i].t}</b> <span>${i + 1} / ${incomplet ? `${P.length}+` : P.length}</span>`;
   const bt = $('#b3d');
   bt.hidden = P[i].t === 'Vue 3D' || !salles(etat).some((s) => s.piece.ferme && s.piece.murs.length >= 3);
   bt.textContent = en3d ? '✕ Fermer' : '3D';
@@ -377,6 +380,23 @@ function rendre() {
   document.documentElement.style.setProperty('--hh', `${$('header').offsetHeight}px`);
 }
 
+// ---------- Fenêtres de dialogue (internes à l'application) ----------
+function dialogue({ message, oui, non, danger }) {
+  return new Promise((resolve) => {
+    const fond = document.createElement('div');
+    fond.className = 'dialogue-fond';
+    fond.innerHTML = `<div class="dialogue" role="dialog" aria-modal="true"><p>${esc(message)}</p><div class="lignes">${non ? `<button type="button" class="sec" data-r="non">${esc(non)}</button>` : ''}<button type="button" class="${danger ? 'danger' : ''}" data-r="oui">${esc(oui)}</button></div></div>`;
+    const fin = (v) => { document.removeEventListener('keydown', clavier, true); fond.remove(); resolve(v); };
+    const clavier = (e) => { if (e.key === 'Escape') { e.preventDefault(); fin(false); } };
+    document.addEventListener('keydown', clavier, true);
+    fond.addEventListener('click', (e) => { const b = e.target.closest('[data-r]'); if (b) fin(b.dataset.r === 'oui'); else if (e.target === fond && non) fin(false); });
+    document.body.append(fond);
+    fond.querySelector('[data-r="oui"]').focus();
+  });
+}
+const confirmer = (message, oui = 'Oui') => dialogue({ message, oui, non: 'Non, annuler', danger: true });
+const prevenir = (message) => dialogue({ message, oui: 'OK' });
+
 // ---------- Adresse ----------
 function etapeAdresse() {
   app.innerHTML = `
@@ -389,7 +409,7 @@ function etapeAdresse() {
       ${champ('Boîte', 'adresse.boite')}
     </div>
     ${BOUTONS_FICHIER}
-    <div class="lignes" style="margin-top:24px"><button id="bSuppr" type="button" class="danger">Supprimer la fiche</button></div>`;
+    <div class="lignes" style="margin-top:24px"><button id="bSuppr" type="button" class="danger">Supprimer tout le plan</button></div>`;
   lier(app);
   lierFichier();
   $('#bSuppr').addEventListener('click', supprimerFiche);
@@ -397,12 +417,14 @@ function etapeAdresse() {
 
 /** Efface toute la fiche (adresse, pièces, trémies…) après confirmation. */
 function supprimerFiche() {
-  if (!confirm('Supprimer cette fiche et tout son contenu (adresse, pièces, trémies…) ? Cette suppression est définitive.')) return;
-  arreterBoussole();
-  etat = neuf();
-  rapportRealign = ''; avantRealign = null;
-  sauver();
-  rendre();
+  confirmer('Supprimer tout le plan : l\'adresse, toutes les pièces, les trémies, les escaliers… ? Cette suppression est définitive.', 'Oui, tout supprimer').then((ok) => {
+    if (!ok) return;
+    arreterBoussole();
+    etat = neuf();
+    rapportRealign = ''; avantRealign = null;
+    sauver();
+    rendre();
+  });
 }
 
 // ---------- Orientation (boussole) ----------
@@ -576,7 +598,7 @@ function etapePorteMesure(mesure, label, chemin, aide) {
   if (etat.lien && mesure === 'distance') {
     app.insertAdjacentHTML('beforeend', '<div class="lignes" style="margin-top:16px"><button id="bAnnulPiece" type="button" class="danger">Annuler cette pièce</button></div>');
     $('#bAnnulPiece').addEventListener('click', () => {
-      if (confirm('Annuler cette pièce et revenir à la précédente ?')) annulerPiece();
+      confirmer('Annuler cette pièce et revenir à la précédente ?', 'Oui, annuler').then((ok) => { if (ok) annulerPiece(); });
     });
   }
 }
@@ -1113,12 +1135,14 @@ function etapeTremies() {
     app.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', () => {
       const k = Number(b.dataset.del);
       const utilisee = salles(etat).some((s) => s.lien && s.lien.de === etat.pieces.length && s.lien.ouv === refTremie(k));
-      if (utilisee) { alert('Une pièce est reliée à cette trémie : modifiez ou annulez d\'abord cette pièce.'); return; }
-      if (!confirm('Supprimer cette trémie ?')) return;
-      etat.tremies.splice(k, 1);
-      sauver();
-      rendreEcran();
-      barre();
+      if (utilisee) { prevenir('Une pièce est reliée à cette trémie : modifiez ou annulez d\'abord cette pièce.'); return; }
+      confirmer('Supprimer cette trémie ?', 'Oui, supprimer').then((ok) => {
+        if (!ok) return;
+        etat.tremies.splice(k, 1);
+        sauver();
+        rendreEcran();
+        barre();
+      });
     }));
   };
   rendreEcran();
@@ -1855,15 +1879,15 @@ function realignerDessous(niveau, maj, tol = TOLERANCE_REALIGNEMENT, reprise = f
   const L = [];
   for (const d of rap.deplacees) L.push(`L'étage (à partir de « ${esc(nomP(d.piece))} ») est déplacé de ${fmt(Math.hypot(d.x, d.y))} cm pour que ses façades coïncident avec celles du dessous.`);
   for (const m of rap.murs) L.push(`${interieurs ? 'Mur intérieur' : 'Façade'} : mur ${m.mur + 1} de « ${esc(nomP(m.piece))} » déplacé de ${fmt(Math.abs(m.delta))} cm ${m.delta > 0 ? 'vers l\'extérieur' : 'vers l\'intérieur'}.`);
-  for (const h of rap.hauteurs) L.push(`Mur ${h.mur + 1} de « ${esc(nomP(h.piece))} » (dessous) : hauteur ${h.de != null ? `${fmt(h.de)} cm → ` : 'variable → '}${fmt(h.a)} cm pour toucher l'étage.`);
-  for (const g of rap.gardes) L.push(`Mur ${g.mur + 1} de « ${esc(nomP(g.piece))} » (dessous) : sa hauteur prolonge une pente voisine, on la garde.`);
+  for (const h of rap.hauteurs) L.push(`Mur ${h.mur + 1} de « ${esc(nomP(h.piece))} » (${rap.cave ? 'cave' : 'dessous'}) : hauteur ${h.de != null ? `${fmt(h.de)} cm → ` : 'variable → '}${fmt(h.a)} cm pour toucher ${rap.cave ? 'le sol du niveau du dessus' : 'l\'étage'}.`);
+  for (const g of rap.gardes) L.push(`Mur ${g.mur + 1} de « ${esc(nomP(g.piece))} » (${rap.cave ? 'cave' : 'dessous'}) : sa hauteur prolonge une pente voisine, on la garde.`);
   for (const i of rap.impossibles) L.push(`Non réglé : mur ${i.murB + 1} de « ${esc(nomP(i.pieceB))} » (${fmt(Math.abs(i.d))} cm) : c'est le mur de départ, qu'on ne touche pas.`);
   for (const p of rap.proches) L.push(`Presque aligné, mais écarté de ${fmt(Math.abs(p.d))} cm (plus que ${fmt(tol)} cm) : mur ${p.murA + 1} de « ${esc(nomP(p.pieceA))} » et mur ${p.murB + 1} de « ${esc(nomP(p.pieceB))} ».`);
   if (rap.conflits) L.push('Certaines façades demandent des déplacements contraires : vérifiez vos mesures.');
   const plusLarge = rap.proches.some((p) => Math.abs(p.d) <= 10) && tol < 10;
   const rien = !rap.deplacees.length && !rap.murs.length && !rap.hauteurs.length && !rap.questions.length;
   if (rien && frais) avantRealign = null;
-  const cartesQ = rap.questions.map((x) => `<div class="carte" style="margin-top:8px"><p class="resume">Mur ${x.wj + 1} de « ${esc(nomP(x.j))} » (étage) et mur ${x.wi + 1} de « ${esc(nomP(x.i))} » (dessous) : ${x.anti ? `ces murs se prolongent l'un l'autre par leur face intérieure, avec ${fmt(Math.abs(x.dI))} cm d'écart.` : `face intérieure : ${fmt(Math.abs(x.dI))} cm d'écart ; face extérieure : ${fmt(Math.abs(x.dE))} cm d'écart (épaisseurs différentes).`} Que faut-il aligner ?</p><div class="lignes" style="flex-wrap:wrap;margin-top:8px"><button type="button" style="flex:none" data-q="${x.cle}" data-r="int">Les faces intérieures</button>${x.extPossible ? `<button type="button" class="sec" style="flex:none" data-q="${x.cle}" data-r="ext">Les faces extérieures</button>` : ''}<button type="button" class="sec" style="flex:none" data-q="${x.cle}" data-r="non">Ne rien changer</button></div></div>`).join('');
+  const cartesQ = rap.questions.map((x) => `<div class="carte" style="margin-top:8px"><p class="resume">Mur ${x.wj + 1} de « ${esc(nomP(x.j))} » (${niveau < 0 ? 'cave' : 'étage'}) et mur ${x.wi + 1} de « ${esc(nomP(x.i))} » (${niveau < 0 ? 'niveau du dessus' : 'dessous'}) : ${x.anti ? `ces murs se prolongent l'un l'autre par leur face intérieure, avec ${fmt(Math.abs(x.dI))} cm d'écart.` : `face intérieure : ${fmt(Math.abs(x.dI))} cm d'écart ; face extérieure : ${fmt(Math.abs(x.dE))} cm d'écart (épaisseurs différentes).`} Que faut-il aligner ?</p><div class="lignes" style="flex-wrap:wrap;margin-top:8px"><button type="button" style="flex:none" data-q="${x.cle}" data-r="int">Les faces intérieures</button>${x.extPossible ? `<button type="button" class="sec" style="flex:none" data-q="${x.cle}" data-r="ext">Les faces extérieures</button>` : ''}<button type="button" class="sec" style="flex:none" data-q="${x.cle}" data-r="non">Ne rien changer</button></div></div>`).join('');
   rapportRealign = `<div class="carte"><p class="resume"><b>${rap.questions.length && !rap.deplacees.length && !rap.murs.length && !rap.hauteurs.length ? 'Une question avant d\'aligner :' : rien ? `Rien à ajuster : les ${interieurs ? 'murs intérieurs' : 'façades'} coïncident déjà avec ceux du dessous (écarts de moins de ${fmt(tol)} cm).` : (interieurs ? 'Murs intérieurs alignés sur ceux du dessous.' : 'Façades alignées sur le niveau du dessous.')}</b>${L.length ? '<br>' + L.join('<br>') : ''}</p>${cartesQ}${plusLarge ? '<div class="lignes" style="margin-top:8px"><button id="bRealign10" type="button">Aligner aussi jusqu\'à 10 cm</button></div>' : ''}${avantRealign ? '<div class="lignes" style="margin-top:8px"><button id="bRealignAnnule" type="button" class="sec">Annuler l\'alignement</button></div>' : ''}</div>`;
   sauver();
   alignFait = true; alignInfo = ''; alignAlertes = [];
@@ -1934,10 +1958,10 @@ function etapePieces() {
       <p class="resume centre">${sl.length} pièce${sl.length > 1 ? 's' : ''} mesurée${sl.length > 1 ? 's' : ''}${nonPlacees ? ' (certaines ne sont pas placées)' : ''}</p>
       ${carteSelection(sl)}
       ${nbNiveau > 1 && pieceChoisie == null ? '<div class="lignes" style="margin-bottom:12px"><button id="bRealign" type="button" class="sec">Réaligner les murs de l\'étage</button></div>' : ''}
-      ${pieceChoisie == null && niveaux.includes(niveauVu > 0 ? niveauVu - 1 : niveauVu + 1) && niveauVu !== 0 ? `<div class="lignes" style="margin-bottom:12px"><button id="bDessous" type="button" class="sec">Aligner les façades sur celles du ${niveauVu > 0 ? 'dessous' : 'dessus'}</button></div><div class="lignes" style="margin-bottom:12px"><button id="bDessousInt" type="button" class="sec">Aligner les murs intérieurs sur ceux du ${niveauVu > 0 ? 'dessous' : 'dessus'}</button></div>` : ''}
+      ${pieceChoisie == null && niveaux.includes(niveauVu > 0 ? niveauVu - 1 : niveauVu + 1) && niveauVu !== 0 ? `<div class="lignes" style="margin-bottom:12px"><button id="bDessous" type="button" class="sec">Aligner les façades ${niveauVu > 0 ? 'sur celles du dessous' : 'de la cave sur celles du rez'}</button></div><div class="lignes" style="margin-bottom:12px"><button id="bDessousInt" type="button" class="sec">Aligner les murs intérieurs ${niveauVu > 0 ? 'sur ceux du dessous' : 'de la cave sur ceux du rez'}</button></div>` : ''}
       <p class="aide centre">Voulez-vous ajouter une pièce ?</p>
       ${BOUTONS_FICHIER}
-      <div class="lignes" style="margin:12px 0"><button id="bSupprFiche" type="button" class="danger">Supprimer toute la fiche</button></div>
+      <div class="lignes" style="margin:12px 0"><button id="bSupprFiche" type="button" class="danger">Supprimer tout le plan</button></div>
       <div class="lignes"><button id="bAjout" type="button"${pieceChoisie != null ? ' class="sec"' : ''}>Ajouter une pièce</button></div>`;
     lierFichier();
     $('#bSupprFiche').addEventListener('click', supprimerFiche);
@@ -2041,9 +2065,9 @@ async function ouvrirFichier(fichier) {
     const c = JSON.parse(await fichier.text());
     fiche = c && c.format === 'speedyplan' ? depuis(c.fiche) : null;
   } catch { fiche = null; }
-  if (!fiche) { alert('Ce fichier n\'est pas une sauvegarde SpeedyPlan lisible.'); return; }
+  if (!fiche) { await prevenir('Ce fichier n\'est pas une sauvegarde SpeedyPlan lisible.'); return; }
   const vide = !etat.piece.murs.length && !etat.pieces.length && !etat.adresse.rue;
-  if (!vide && !confirm('Remplacer la fiche en cours par celle du fichier ?')) return;
+  if (!vide && !(await confirmer('Remplacer le plan en cours par celui du fichier ?', 'Oui, remplacer'))) return;
   arreterBoussole();
   etat = fiche;
   ajoutPiece = false; ouvChoisie = null; pieceChoisie = null; murChoisi = null;
