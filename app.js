@@ -1636,6 +1636,7 @@ let ajoutPiece = false; // l'écran « Pièces » est en train de faire choisir 
 let ouvChoisie = null; // "pièce:ouverture"
 let pieceChoisie = null; // pièce touchée sur le plan, à modifier
 let modeRealign = 'etage';
+let tolDessous = TOLERANCE_REALIGNEMENT;
 let rapportRealign = ''; // compte rendu du dernier réalignement de l'étage
 let avantRealign = null; // fiche avant le réalignement (pour l'annuler)
 let infoCommunes = ''; // ouvertures communes reconnues automatiquement
@@ -1833,12 +1834,16 @@ function realigner(niveau, maj, tol = TOLERANCE_REALIGNEMENT) {
 }
 
 /** Aligne les façades de l'étage sur celles du dessous, et remonte les murs du dessous pour qu'ils collent. */
-function realignerDessous(niveau, maj, tol = TOLERANCE_REALIGNEMENT) {
+let choixDessous = {};
+function realignerDessous(niveau, maj, tol = TOLERANCE_REALIGNEMENT, reprise = false) {
+  if (reprise && avantRealign) etat = depuis(JSON.parse(avantRealign)) || etat; // on repart de la fiche d'avant, avec les réponses données
+  else if (!reprise) choixDessous = {};
   const sl = salles(etat);
   const frais = !avantRealign;
   if (frais) avantRealign = JSON.stringify(etat);
   modeRealign = 'dessous';
-  const rap = alignerSurDessous(sl, niveau, tol);
+  tolDessous = tol;
+  const rap = alignerSurDessous(sl, niveau, tol, { choix: choixDessous });
   const L = [];
   for (const d of rap.deplacees) L.push(`L'étage (à partir de « ${esc(nomP(d.piece))} ») est déplacé de ${fmt(Math.hypot(d.x, d.y))} cm pour que ses façades coïncident avec celles du dessous.`);
   for (const m of rap.murs) L.push(`Façade : mur ${m.mur + 1} de « ${esc(nomP(m.piece))} » déplacé de ${fmt(Math.abs(m.delta))} cm ${m.delta > 0 ? 'vers l\'extérieur' : 'vers l\'intérieur'}.`);
@@ -1847,9 +1852,10 @@ function realignerDessous(niveau, maj, tol = TOLERANCE_REALIGNEMENT) {
   for (const p of rap.proches) L.push(`Presque aligné, mais écarté de ${fmt(Math.abs(p.d))} cm (plus que ${fmt(tol)} cm) : mur ${p.murA + 1} de « ${esc(nomP(p.pieceA))} » et mur ${p.murB + 1} de « ${esc(nomP(p.pieceB))} ».`);
   if (rap.conflits) L.push('Certaines façades demandent des déplacements contraires : vérifiez vos mesures.');
   const plusLarge = rap.proches.some((p) => Math.abs(p.d) <= 10) && tol < 10;
-  const rien = !rap.deplacees.length && !rap.murs.length && !rap.hauteurs.length;
+  const rien = !rap.deplacees.length && !rap.murs.length && !rap.hauteurs.length && !rap.questions.length;
   if (rien && frais) avantRealign = null;
-  rapportRealign = `<div class="carte"><p class="resume"><b>${rien ? `Rien à ajuster : les façades coïncident déjà avec celles du dessous (écarts de moins de ${fmt(tol)} cm).` : 'Façades alignées sur le niveau du dessous.'}</b>${L.length ? '<br>' + L.join('<br>') : ''}</p>${plusLarge ? '<div class="lignes" style="margin-top:8px"><button id="bRealign10" type="button">Aligner aussi jusqu\'à 10 cm</button></div>' : ''}${avantRealign ? '<div class="lignes" style="margin-top:8px"><button id="bRealignAnnule" type="button" class="sec">Annuler l\'alignement</button></div>' : ''}</div>`;
+  const cartesQ = rap.questions.map((x) => `<div class="carte" style="margin-top:8px"><p class="resume">Mur ${x.wj + 1} de « ${esc(nomP(x.j))} » (étage) et mur ${x.wi + 1} de « ${esc(nomP(x.i))} » (dessous) : ${x.anti ? `ces murs se prolongent l'un l'autre par leur face intérieure, avec ${fmt(Math.abs(x.dI))} cm d'écart.` : `face intérieure : ${fmt(Math.abs(x.dI))} cm d'écart ; face extérieure : ${fmt(Math.abs(x.dE))} cm d'écart (épaisseurs différentes).`} Que faut-il aligner ?</p><div class="lignes" style="flex-wrap:wrap;margin-top:8px"><button type="button" style="flex:none" data-q="${x.cle}" data-r="int">Les faces intérieures</button>${x.extPossible ? `<button type="button" class="sec" style="flex:none" data-q="${x.cle}" data-r="ext">Les faces extérieures</button>` : ''}<button type="button" class="sec" style="flex:none" data-q="${x.cle}" data-r="non">Ne rien changer</button></div></div>`).join('');
+  rapportRealign = `<div class="carte"><p class="resume"><b>${rap.questions.length && !rap.deplacees.length && !rap.murs.length && !rap.hauteurs.length ? 'Une question avant d\'aligner :' : rien ? `Rien à ajuster : les façades coïncident déjà avec celles du dessous (écarts de moins de ${fmt(tol)} cm).` : 'Façades alignées sur le niveau du dessous.'}</b>${L.length ? '<br>' + L.join('<br>') : ''}</p>${cartesQ}${plusLarge ? '<div class="lignes" style="margin-top:8px"><button id="bRealign10" type="button">Aligner aussi jusqu\'à 10 cm</button></div>' : ''}${avantRealign ? '<div class="lignes" style="margin-top:8px"><button id="bRealignAnnule" type="button" class="sec">Annuler l\'alignement</button></div>' : ''}</div>`;
   sauver();
   alignFait = true; alignInfo = ''; alignAlertes = [];
   maj();
@@ -1928,6 +1934,7 @@ function etapePieces() {
     if (bra) bra.addEventListener('click', () => realigner(niveauVu, maj));
     const b10 = $('#bRealign10');
     if (b10) b10.addEventListener('click', () => (modeRealign === 'dessous' ? realignerDessous(niveauVu, maj, 10) : realigner(niveauVu, maj, 10)));
+    app.querySelectorAll('[data-q]').forEach((b) => b.addEventListener('click', () => { choixDessous[b.dataset.q] = b.dataset.r; realignerDessous(niveauVu, maj, tolDessous, true); }));
     const bdes = $('#bDessous');
     if (bdes) bdes.addEventListener('click', () => realignerDessous(niveauVu, maj));
     const bru = $('#bRealignAnnule');
@@ -2004,7 +2011,11 @@ function etapePlanFinal() {
 // ---------- Fichier de sauvegarde ----------
 /** Enregistre toute la fiche dans un fichier, pour la recharger plus tard. */
 function sauvegarderFichier() {
-  const nom = ['speedyplan', etat.adresse.rue, etat.adresse.numero].filter(Boolean).join('-').replace(/[^\w-]+/g, '_').toLowerCase();
+  const d = new Date(), z = (n) => String(n).padStart(2, '0');
+  const horodatage = `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}_${z(d.getHours())}h${z(d.getMinutes())}`;
+  const ad = etat.adresse;
+  const propre = (t) => String(t || '').trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w]+/g, '-').replace(/^-+|-+$/g, '');
+  const nom = [horodatage, ...[ad.ville, ad.rue, ad.numero, ad.boite].map(propre).filter(Boolean)].join('_');
   const { rotation, rotationPiece, ...fiche } = etat;
   const contenu = { format: 'speedyplan', version: 2, enregistre: new Date().toISOString(), fiche };
   enregistrer(new Blob([JSON.stringify(contenu, null, 1)], { type: 'application/json' }), `${nom}.speedyplan.json`);

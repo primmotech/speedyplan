@@ -94,3 +94,21 @@ test('plan d\'un étage avec le niveau du dessous en pointillés', () => {
   assert.ok(!planEnsembleSVG(etat, { niveau: 1 }).includes('9bd16b'), 'pas d\'escalier au-dessus de la trémie');
   assert.ok(planEnsembleSVG(etat, { niveau: 0 }).includes('9bd16b'));
 });
+
+import { ficheMezzanine } from './fixture-mezzanine.js';
+test('mezzanine : un mur du dessus prolonge, côté intérieur, un mur du dessous : on pose la question', () => {
+  const st = ficheMezzanine(); st.lien.d1 = 3;
+  let sl = salles(st);
+  const rap = alignerSurDessous(sl, 1, 5, {});
+  assert.equal(rap.questions.length, 1);
+  assert.ok(rap.questions[0].anti);
+  const q = rap.questions[0];
+  const st2 = ficheMezzanine(); st2.lien.d1 = 3;
+  sl = salles(st2);
+  const r2 = alignerSurDessous(sl, 1, 5, { choix: { [q.cle]: 'int' } });
+  assert.equal(r2.questions.length, 0);
+  assert.ok(r2.murs.some((m) => m.mur === 2 && Math.abs(m.delta + 3.03) < 0.1));
+  const st3 = ficheMezzanine(); st3.lien.d1 = 3;
+  const r3 = alignerSurDessous(salles(st3), 1, 5, { choix: { [q.cle]: 'non' } });
+  assert.equal(r3.questions.length, 0);
+});

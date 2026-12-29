@@ -429,32 +429,55 @@ export function reajusterEtage(sl, niveau, tol = TOLERANCE_REALIGNEMENT) {
  * 3) on remonte les murs du dessous à la hauteur sous plafond maximale de leur pièce pour qu'ils touchent l'étage.
  * Écarts de moins de tol cm. Modifie sl. Renvoie un rapport.
  */
-export function alignerSurDessous(sl, niveau, tol = TOLERANCE_REALIGNEMENT) {
-  const rap = { deplacees: [], murs: [], hauteurs: [], impossibles: [], proches: [], conflits: 0 };
+export function alignerSurDessous(sl, niveau, tol = TOLERANCE_REALIGNEMENT, opt = {}) {
+  const rap = { questions: [], deplacees: [], murs: [], hauteurs: [], impossibles: [], proches: [], conflits: 0 };
   const et = etagesSalles(sl);
   const ref = niveau > 0 ? niveau - 1 : niveau + 1;
   const hauts = sl.map((_, j) => j).filter((j) => et[j] === niveau);
   const bas = sl.map((_, j) => j).filter((j) => et[j] === ref);
   if (!hauts.length || !bas.length) return rap;
   const racine = (j) => { let k = j, g = 0; while (sl[k].lien && !estRefTremie(sl[k].lien.ouv) && sl[sl[k].lien.de] && g++ < 50) k = sl[k].lien.de; return k; };
+  const questions = [];
   const paires = () => {
     const ps = poses(sl), polys = polygones(sl, ps), res = [];
+    questions.length = 0;
     for (const j of hauts) {
       if (!ps[j] || !sl[j].piece.ferme) continue;
       for (let wj = 0; wj < sl[j].piece.murs.length; wj++) {
         if (!estFacade(sl, ps, polys, et, j, wj)) continue;
-        const B = murGlobal(sl[j], ps[j], wj, 'ext');
+        const BE = murGlobal(sl[j], ps[j], wj, 'ext'), BI = murGlobal(sl[j], ps[j], wj, 'int');
         for (const i of bas) {
           if (!ps[i] || !sl[i].piece.ferme) continue;
           for (let wi = 0; wi < sl[i].piece.murs.length; wi++) {
             if (!estFacade(sl, ps, polys, et, i, wi)) continue;
-            const A = murGlobal(sl[i], ps[i], wi, 'ext');
-            if (A.u.x * B.u.x + A.u.y * B.u.y < 0.999) continue;
-            const d = ((B.p.x + B.q.x) / 2 - A.p.x) * A.n.x + ((B.p.y + B.q.y) / 2 - A.p.y) * A.n.y;
-            if (Math.abs(d) > PORTEE_ALIGNEMENT) continue;
-            const pb = [B.p, B.q].map((t) => (t.x - A.p.x) * A.u.x + (t.y - A.p.y) * A.u.y).sort((x, y) => x - y);
-            if (Math.min(A.len, pb[1]) - Math.max(0, pb[0]) < 10) continue; // ils ne se recouvrent pas
-            res.push({ j, wj, i, wi, d, n: A.n, nB: B.n });
+            const AE = murGlobal(sl[i], ps[i], wi, 'ext'), AI = murGlobal(sl[i], ps[i], wi, 'int');
+            const dot = AE.u.x * BE.u.x + AE.u.y * BE.u.y;
+            if (Math.abs(dot) < 0.999) continue;
+            const anti = dot < 0; // murs qui se tournent le dos : seules les faces intérieures peuvent se prolonger
+            const dist = (A, B) => ((B.p.x + B.q.x) / 2 - A.p.x) * A.n.x + ((B.p.y + B.q.y) / 2 - A.p.y) * A.n.y;
+            const dE = dist(AE, BE), dI = dist(AI, BI);
+            if (Math.min(Math.abs(dE), Math.abs(dI)) > PORTEE_ALIGNEMENT) continue;
+            const pb = [BE.p, BE.q].map((t) => (t.x - AE.p.x) * AE.u.x + (t.y - AE.p.y) * AE.u.y).sort((x, y) => x - y);
+            const recouvre = Math.min(AE.len, pb[1]) - Math.max(0, pb[0]);
+            if (recouvre < -150) continue; // trop loin l'un de l'autre le long du mur
+            const cle = `${j}:${wj}:${i}:${wi}`;
+            let d = dE, face = 'ext';
+            const choix = opt.choix && opt.choix[cle];
+            if (choix === 'non') continue;
+            if (anti) {
+              if (Math.abs(dI) > tol) { res.push({ j, wj, i, wi, d: dI, face: 'int', recouvre: -1, sens: -1, n: AI.n, nB: BI.n }); continue; }
+              if (choix === 'int') { if (Math.abs(dI) > 0.05) res.push({ j, wj, i, wi, d: dI, face: 'int', recouvre: -1, sens: -1, n: AI.n, nB: BI.n }); continue; }
+              if (Math.abs(dI) > 0.05) questions.push({ cle, j, wj, i, wi, dI: r2(dI), dE: null, extPossible: false, anti: true });
+              continue;
+            }
+            if (choix === 'int') { d = dI; face = 'int'; }
+            else if (choix === 'ext') { d = dE; face = 'ext'; }
+            else if (Math.abs(dI) <= tol && Math.abs(dE) > 0.05 && Math.abs(dE - dI) > 0.05) {
+              // les faces intérieures (ou les deux faces) peuvent être alignées, mais pas au même endroit : on demande
+              questions.push({ cle, j, wj, i, wi, dI: r2(dI), dE: r2(dE), extPossible: Math.abs(dE) <= tol });
+              continue;
+            } else if (Math.abs(dE) > Math.abs(dI) && Math.abs(dE) > tol) { d = dE; }
+            res.push({ j, wj, i, wi, d: face === 'int' ? d : d, face, recouvre, sens: 1, n: AE.n, nB: BE.n });
           }
         }
       }
@@ -503,7 +526,7 @@ export function alignerSurDessous(sl, niveau, tol = TOLERANCE_REALIGNEMENT) {
     const m = Q.find((p) => Math.abs(p.d) > 0.05 && Math.abs(p.d) <= tol && !vus.has(`${p.j}:${p.wj}`));
     if (!m) break;
     vus.add(`${m.j}:${m.wj}`);
-    if (deplacerMur(sl[m.j], m.wj, -m.d)) rap.murs.push({ piece: m.j, mur: m.wj, delta: r2(-m.d) });
+    if (deplacerMur(sl[m.j], m.wj, -m.d * (m.sens || 1))) rap.murs.push({ piece: m.j, mur: m.wj, delta: r2(-m.d * (m.sens || 1)) });
     else rap.impossibles.push({ pieceB: m.j, murB: m.wj, d: r2(m.d) });
   }
   // 3) hauteurs des murs du dessous
@@ -511,6 +534,7 @@ export function alignerSurDessous(sl, niveau, tol = TOLERANCE_REALIGNEMENT) {
   const faits = new Set();
   for (const p of Q2) {
     if (Math.abs(p.d) > 0.5) { if (Math.abs(p.d) > tol) rap.proches.push({ pieceA: p.i, murA: p.wi, pieceB: p.j, murB: p.wj, d: r2(p.d) }); continue; }
+    if (p.recouvre < 10) continue; // seulement les murs qui se superposent
     const cle = `${p.i}:${p.wi}`;
     if (faits.has(cle)) continue;
     faits.add(cle);
@@ -521,6 +545,8 @@ export function alignerSurDessous(sl, niveau, tol = TOLERANCE_REALIGNEMENT) {
     X.hauteurs[p.wi] = { constante: true, valeur: hm, points: [] };
     rap.hauteurs.push({ piece: p.i, mur: p.wi, de: actuelle, a: hm });
   }
+  paires();
+  rap.questions = questions.slice();
   return rap;
 }
 
