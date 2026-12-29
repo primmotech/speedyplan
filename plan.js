@@ -130,7 +130,7 @@ export function planSVG(etat, opt = {}) {
   }
   let minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
   const taille = Math.max(maxX - minX, maxY - minY, 100);
-  const police = taille / 28;
+  const police = taille / 24;
   const marge = police * 3.4;
   minX -= marge; maxX += marge; minY -= marge; maxY += marge;
   const R = taille * 0.07;

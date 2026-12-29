@@ -2,6 +2,7 @@
 // Fonctions pures (testables avec Node) + dessin SVG du plan d'ensemble.
 import { analyser } from './geometry.js';
 import { contourExterieur, listeOuvertures } from './plan.js';
+import { geometrieEscalier, hauteurAFranchir } from './escalier.js';
 import { origineTremie, geomEtage, polygoneTremie, polygoneTremieEtage, refTremie, estRefTremie, indexTremie } from './tremie.js';
 
 const D2R = Math.PI / 180;
@@ -577,7 +578,7 @@ export function planEnsembleSVG(etat, opt = {}) {
   if (!tous.length) return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 120"></svg>';
   const xs = tous.map((p) => p.x), ys = tous.map((p) => p.y);
   const taille = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), 200);
-  const police = taille / 26, trait = taille / 170;
+  const police = taille / 22, trait = taille / 170;
   const marge = police * 2.5;
   const minX = Math.min(...xs) - marge, minY = Math.min(...ys) - marge;
   const W = Math.max(...xs) + marge - minX, H = Math.max(...ys) + marge - minY;
@@ -599,8 +600,8 @@ export function planEnsembleSVG(etat, opt = {}) {
     pl.forEach((p, i) => {
       const q = pl[(i + 1) % n], L = Math.hypot(q.x - p.x, q.y - p.y) || 1;
       const u = { x: (q.x - p.x) / L, y: (q.y - p.y) / L };
-      const d = epMur(sl[j], i) + police * 1.1;
-      svg += `<text x="${r2((p.x + q.x) / 2 + u.y * d)}" y="${r2((p.y + q.y) / 2 - u.x * d + police * 0.33)}" fill="#e6edf3" font-size="${r2(police * 0.9)}" font-weight="600" text-anchor="middle" pointer-events="none" ${FONT}>${r2(sl[j].piece.murs[i].longueur)}</text>`;
+      const d = epMur(sl[j], i) + police * 1.3;
+      svg += `<text x="${r2((p.x + q.x) / 2 + u.y * d)}" y="${r2((p.y + q.y) / 2 - u.x * d + police * 0.33)}" fill="#e6edf3" font-size="${r2(police * 1.15)}" font-weight="700" text-anchor="middle" pointer-events="none" ${FONT}>${r2(sl[j].piece.murs[i].longueur)}</text>`;
     });
   }
 
@@ -658,13 +659,27 @@ export function planEnsembleSVG(etat, opt = {}) {
         svg += `<circle data-ref="${id}" cx="${r2(cx)}" cy="${r2(cy)}" r="${r2(police * (choisi ? 1.9 : 1.5))}" fill="${choisi ? '#ff6b6b' : 'rgba(255,107,107,.25)'}" stroke="#ff6b6b" stroke-width="${r2(trait * 1.6)}" style="cursor:pointer"/>`;
       }
     };
+    // Escalier d'une trémie (dessiné dans le repère global de la pièce qui porte la trémie).
+    const escalier = (sa, ja, t) => {
+      if (!t || !t.escalier || !t.escalier.present) return;
+      const g = geometrieEscalier(sa, t, t.escalier, hauteurAFranchir(sa, t));
+      if (!g) return;
+      const G = (p) => appliquer(ps[ja], p);
+      g.marches.forEach((m) => { svg += `<polygon points="${m.poly.map((p) => P(G(p))).join(' ')}" fill="rgba(155,209,107,.16)" stroke="#9bd16b" stroke-width="${r2(trait * 0.9)}" pointer-events="none"/>`; });
+      const a = G(g.haut.centre), d0 = g.haut.direction, b = G({ x: g.haut.centre.x + d0.x, y: g.haut.centre.y + d0.y });
+      const dl = Math.hypot(b.x - a.x, b.y - a.y) || 1, d = { x: (b.x - a.x) / dl, y: (b.y - a.y) / dl }, nn = { x: -d.y, y: d.x }, h = police * 0.9;
+      const f = { x: a.x + d.x * h * 1.6, y: a.y + d.y * h * 1.6 };
+      svg += `<line x1="${r2(a.x - d.x * h * 1.2)}" y1="${r2(a.y - d.y * h * 1.2)}" x2="${r2(f.x)}" y2="${r2(f.y)}" stroke="#9bd16b" stroke-width="${r2(trait * 2.2)}" pointer-events="none"/><polygon points="${P(f)} ${P({ x: f.x - d.x * h + nn.x * h * 0.6, y: f.y - d.y * h + nn.y * h * 0.6 })} ${P({ x: f.x - d.x * h - nn.x * h * 0.6, y: f.y - d.y * h - nn.y * h * 0.6 })}" fill="#9bd16b" pointer-events="none"/>`;
+    };
     (s.tremies || []).forEach((t, k) => {
+      escalier(s, j, t);
       const pl = polygoneTremie(s, t);
       const lib = libres.find((x) => x.salle === j && x.ref === refTremie(k));
       dessiner(pl, t.sens === 'sol' ? '▼ trémie' : '▲ trémie', refTremie(k), opt.selection && lib && lib.libre);
     });
     if (s.lien && estRefTremie(s.lien.ouv) && sl[s.lien.de]) {
       const t = (sl[s.lien.de].tremies || [])[indexTremie(s.lien.ouv)];
+      if (t) escalier(sl[s.lien.de], s.lien.de, t);
       if (t) dessiner(polygoneTremieEtage(s, s.lien, t), t.sens === 'sol' ? '▲ trémie' : '▼ trémie', null, false);
     }
   });
