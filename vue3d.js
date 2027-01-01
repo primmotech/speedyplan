@@ -227,7 +227,33 @@ export function construireTout(etat) {
   const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2;
   const demi = (zmax - zmin) / 2;
   const rayon = Math.max(...pts.map((p) => Math.hypot(p.x - cx, p.y - cy)), demi);
-  return { faces, niveaux: [...new Set(et.filter((x) => x != null))].sort((a, b) => a - b), sortant, centre: { x: cx, y: cy, z: (zmin + zmax) / 2 }, rayon: Math.hypot(rayon, demi), hmax };
+  const paires = pairesCoplanaires(faces);
+  return { faces, paires, niveaux: [...new Set(et.filter((x) => x != null))].sort((a, b) => a - b), sortant, centre: { x: cx, y: cy, z: (zmin + zmax) / 2 }, rayon: Math.hypot(rayon, demi), hmax };
+}
+
+/** Faces verticales de murs différents quasi confondues (murs de pièces voisines collés) : leur ordre de dessin ne doit pas dépendre de la profondeur moyenne. */
+function pairesCoplanaires(faces) {
+  const V = [];
+  faces.forEach((f, i) => {
+    if ((f.kind !== 'inner' && f.kind !== 'outer') || f.pts.length !== 4) return;
+    const [a, b] = f.pts;
+    const dx = b.x - a.x, dy = b.y - a.y, l = Math.hypot(dx, dy);
+    if (l < 1) return;
+    const z = f.pts.map((p) => p.z);
+    V.push({ i, f, a, ux: dx / l, uy: dy / l, nx: -dy / l, ny: dx / l, zmin: Math.min(...z), zmax: Math.max(...z), s1: l });
+  });
+  const res = [];
+  for (let p = 0; p < V.length; p++) for (let q = p + 1; q < V.length; q++) {
+    const A = V[p], B = V[q];
+    if (A.f.mur === B.f.mur) continue;
+    if (Math.abs(Math.abs(A.nx * B.nx + A.ny * B.ny) - 1) > 1e-3) continue;
+    if (Math.abs(A.nx * (B.a.x - A.a.x) + A.ny * (B.a.y - A.a.y)) > 6) continue;
+    if (Math.min(A.zmax, B.zmax) - Math.max(A.zmin, B.zmin) < 5) continue;
+    const ss = B.f.pts.map((t) => (t.x - A.a.x) * A.ux + (t.y - A.a.y) * A.uy);
+    if (Math.min(A.s1, Math.max(...ss)) - Math.max(0, Math.min(...ss)) < 5) continue;
+    res.push([A.i, B.i]);
+  }
+  return res;
 }
 
 const COULEURS = { inner: [58, 82, 105], outer: [86, 118, 148], cap: [150, 180, 205], reveal: [105, 134, 160], floor: [34, 50, 64], stair: [214, 170, 90], stairR: [150, 115, 60] };
@@ -256,7 +282,10 @@ export function projeter(m, w, h, cam, devant = false) {
     return o.x * sa + o.y * ca < -0.25; // la face extérieure regarde vers l'observateur
   };
   const res = [];
-  for (const f of m.faces) {
+  const F = m.faces;
+  for (let idx = 0; idx < F.length; idx++) {
+    const f = F[idx];
+    f.idx = idx;
     if (cache(f.mur)) continue;
     const P = f.pts.map(proj);
     const d = f.kind === 'floor' ? 1e9 - (f.z || 0) : P.reduce((s, p) => s + p.d, 0) / P.length;
@@ -269,7 +298,19 @@ export function projeter(m, w, h, cam, devant = false) {
       const c = COULEURS[f.kind];
       fill = `rgb(${Math.round(c[0] * k)},${Math.round(c[1] * k)},${Math.round(c[2] * k)})`;
     }
-    res.push({ P, d, niv: f.niv || 0, fill, kind: f.kind, T: (f.trous || []).map((g) => g.map(proj)) });
+    res.push({ i: f.idx, P, d, niv: f.niv || 0, fill, kind: f.kind, T: (f.trous || []).map((g) => g.map(proj)) });
+  }
+  // Faces de murs voisins collés : celle qui regarde l'observateur passe devant l'autre.
+  if (m.paires && m.paires.length) {
+    const par = new Map(res.map((x) => [x.i, x]));
+    const vers = (f) => { const o = m.sortant[f.mur]; if (!o) return 0; const k = f.kind === 'outer' ? 1 : -1; return k * (o.x * sa + o.y * ca); };
+    for (const [ia, ib] of m.paires) {
+      const A = par.get(ia), B = par.get(ib);
+      if (!A || !B) continue;
+      const da = vers(F[ia]), db = vers(F[ib]);
+      if (da < 0 && db >= 0) A.d = Math.min(A.d, B.d - 0.01);
+      else if (db < 0 && da >= 0) B.d = Math.min(B.d, A.d - 0.01);
+    }
   }
   // Niveaux superposés : vu d'en haut, le niveau du bas se dessine d'abord, puis celui du dessus (et inversement vu d'en dessous).
   const sens = cam.el >= 0 ? 1 : -1;
