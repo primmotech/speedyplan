@@ -83,6 +83,39 @@ export function construire(etat) {
       const topAt = (s) => zr + (variable ? interp(pts, s) : hh);
       return { o, s0, s1, ouvG, ouvD, z0, z1: zr + hh, pts: variable ? pts : null, topAt };
     }).filter((x) => x.s1 - x.s0 > 1);
+    // Comment s'ouvre une porte ou une fenêtre : arc et vantail au sol, ou triangle sur la vitre. Tracés fins, discrets.
+    const Pd = (s, d, z) => W(p.x + u.x * s - out.x * d, p.y + u.y * s - out.y * d, z); // d > 0 : vers l'intérieur de la pièce
+    const trace = (pts, couleur, plein) => faces.push({ mur: plein ? i : -1, kind: 'trace', c: couleur, pts });
+    const arc = (h, libre, rayon, sens, z) => {
+      const dir = libre > h ? 1 : -1, pts = [];
+      for (let k = 0; k <= 12; k++) { const a = (k / 12) * Math.PI / 2; pts.push(Pd(h + dir * rayon * Math.cos(a), sens * rayon * Math.sin(a), z)); }
+      return pts;
+    };
+    const symboleOuverture = (x, type, z0, z1) => {
+      const o = x.o, mode = o.mode || (type === 'fenetre' ? 'fixe' : 'battante'), w = x.s1 - x.s0;
+      const sens = o.ouverture === 'exterieur' ? -1 : 1, gch = o.charniere !== 'droite', zm = (z0 + z1) / 2;
+      const CP = 'rgba(240,180,41,0.6)', CF = 'rgba(160,225,255,0.75)';
+      if (type === 'porte' && mode === 'battante') {
+        const h = gch ? x.s0 : x.s1, libre = gch ? x.s1 : x.s0;
+        trace(arc(h, libre, w, sens, z0 + 0.6), CP, false);
+        trace([Pd(h, 0, z0 + 0.6), Pd(h, sens * w, z0 + 0.6)], CP, false);
+      } else if (type === 'porte' && mode === 'coulissante') {
+        const g = o.coulisse !== 'droite', a = g ? x.s1 - w * 0.1 : x.s0 + w * 0.1, b = g ? x.s0 + w * 0.1 : x.s1 - w * 0.1, t = w * 0.07 * (g ? 1 : -1);
+        trace([M(a, zm), M(b, zm)], CP, true);
+        trace([M(b - t * 1.4, zm + 6), M(b, zm), M(b - t * 1.4, zm - 6)], CP, true);
+      } else if (type === 'fenetre' && mode === 'double') {
+        const mil = (x.s0 + x.s1) / 2;
+        for (const [h, f] of [[x.s0, mil], [x.s1, mil]]) {
+          trace([M(f, z1), M(h, zm), M(f, z0)], CF, true);
+          trace(arc(h, f, w / 2, sens, z0 + 0.6), CF, false);
+        }
+      } else if (type === 'fenetre' && (mode === 'battant' || mode === 'oscillo')) {
+        const h = gch ? x.s0 : x.s1, f = gch ? x.s1 : x.s0;
+        trace([M(f, z1), M(h, zm), M(f, z0)], CF, true);
+        if (mode === 'oscillo') trace([M(x.s0, z1), M((x.s0 + x.s1) / 2, z0), M(x.s1, z1)], CF, true);
+        else trace(arc(h, f, w, sens, z0 + 0.6), CF, false);
+      }
+    };
     const cuts = new Set([0, L]);
     for (const b of bps) if (b > 0 && b < L) cuts.add(b);
     for (const x of mine) { cuts.add(x.s0); cuts.add(x.s1); if (x.pts) for (const p of x.pts) if (p.x > x.s0 && p.x < x.s1) cuts.add(p.x); }
@@ -136,6 +169,7 @@ export function construire(etat) {
       const type = x.o.type || 'porte';
       if (type !== 'ouverture') {
         faces.push({ mur: i, kind: type === 'fenetre' ? 'glass' : 'door', pts: [M(x.s0, z0), M(x.s1, z0), M(x.s1, z1), M(x.s0, z1)] });
+        symboleOuverture(x, type, z0, z1);
       }
     }
   }
@@ -289,6 +323,7 @@ export function projeter(m, w, h, cam, devant = false) {
     if (cache(f.mur)) continue;
     const P = f.pts.map(proj);
     const d = f.kind === 'floor' ? 1e9 - (f.z || 0) : P.reduce((s, p) => s + p.d, 0) / P.length;
+    if (f.kind === 'trace') { res.push({ i: f.idx, P, d, niv: f.niv || 0, fill: null, c: f.c, kind: 'trace', T: [] }); continue; }
     let fill;
     if (f.kind === 'glass') fill = 'rgba(127,214,255,0.35)';
     else if (f.kind === 'door') fill = 'rgba(240,180,41,0.7)';
@@ -320,6 +355,12 @@ export function projeter(m, w, h, cam, devant = false) {
 export function dessiner(ctx, w, h, m, cam, devant = false) {
   ctx.clearRect(0, 0, w, h);
   for (const f of projeter(m, w, h, cam, devant)) {
+    if (f.kind === 'trace') {
+      ctx.beginPath();
+      f.P.forEach((p, i) => (i ? ctx.lineTo(p.X, p.Y) : ctx.moveTo(p.X, p.Y)));
+      ctx.strokeStyle = f.c; ctx.lineWidth = 1; ctx.setLineDash([4, 3]); ctx.stroke(); ctx.setLineDash([]);
+      continue;
+    }
     ctx.beginPath();
     f.P.forEach((p, i) => (i ? ctx.lineTo(p.X, p.Y) : ctx.moveTo(p.X, p.Y)));
     ctx.closePath();
