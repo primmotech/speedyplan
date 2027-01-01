@@ -371,14 +371,18 @@ export function deplacerMur(room, w, delta) {
 
 /**
  * Corrige une alerte d'alignement { piece, murA, murB, d, v } de la pièce j en déplaçant un mur (changement d'une distance intérieure) :
- * cote 'b' = le mur de la pièce j, 'a' = le mur de l'autre pièce. Avec essai = true, vérifie seulement que c'est possible. Modifie sl sinon.
+ * cote 'b' = le mur de la pièce j, 'a' = le mur de l'autre pièce, 'c' = les deux, chacun de la moitié de l'écart. Avec essai = true, vérifie seulement que c'est possible. Modifie sl sinon.
  */
 export function corrigerAlerte(sl, j, m, cote, essai = false) {
   const ps = poses(sl);
   if (!ps[j] || !ps[m.piece]) return false;
-  const salle = cote === 'b' ? sl[j] : sl[m.piece], mur = cote === 'b' ? m.murB : m.murA;
-  const delta = cote === 'b' ? (() => { const nB = murGlobal(sl[j], ps[j], m.murB, 'int').n; return m.v.x * nB.x + m.v.y * nB.y; })() : m.d;
-  return deplacerMur(essai ? structuredClone(salle) : salle, mur, delta);
+  const nB = murGlobal(sl[j], ps[j], m.murB, 'int').n, dB = m.v.x * nB.x + m.v.y * nB.y;
+  const faire = (salle, mur, delta) => deplacerMur(essai ? structuredClone(salle) : salle, mur, delta);
+  if (cote === 'b') return faire(sl[j], m.murB, dB);
+  if (cote === 'a') return faire(sl[m.piece], m.murA, m.d);
+  // 'c' : on se retrouve à mi-chemin, chaque mur se déplace de la moitié de l'écart
+  if (!faire(sl[m.piece], m.murA, m.d / 2) || !faire(sl[j], m.murB, dB / 2)) return false;
+  return true;
 }
 
 /**

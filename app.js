@@ -2209,7 +2209,7 @@ function etapePieces() {
         <div class="plan" style="margin:8px 0">${planEnsembleSVG(etat, { zoomMurs: zm })}</div>
         <p class="aide centre"><span style="color:#ff6b6b">■</span> ${nA} · <span style="color:#f0b429">■</span> ${nB} · vues de dessus, écart de ${fmt(Math.abs(m.d))} cm</p>
         <p class="aide centre">Vérifiez d'abord vos mesures. Sinon, choisissez le mur à déplacer : la dimension intérieure de cette pièce change de ${fmt(Math.abs(m.d))} cm. Aperçu du résultat :</p>
-        ${option('b', `Déplacer le mur ${m.murB + 1} de « ${nB} »`)}${option('a', `Déplacer le mur ${m.murA + 1} de « ${nA} »`)}
+        ${option('c', `Centrer : chaque mur se déplace de ${fmt(Math.abs(m.d) / 2)} cm`)}${option('b', `Déplacer le mur ${m.murB + 1} de « ${nB} »`)}${option('a', `Déplacer le mur ${m.murA + 1} de « ${nA} »`)}
         <div class="lignes"><button type="button" class="sec" data-alerte-fermer>Fermer</button></div></div>`;
     }).join('');
     const ps = poses(sl);
