@@ -78,6 +78,8 @@ function fusion(base, src) {
     if (base[k] && typeof base[k] === 'object' && !Array.isArray(base[k])) base[k] = fusion(base[k], src[k]);
     else base[k] = src[k];
   }
+  // Champs que le modèle de base ne connaît pas (type et mode de l'ouverture d'entrée, allège, points…) : à conserver, sinon une ouverture sans porte redevient une porte à chaque chargement.
+  if (src && typeof src === 'object' && !Array.isArray(src)) for (const k of Object.keys(src)) if (!(k in base) && src[k] !== undefined) base[k] = src[k];
   return base;
 }
 
