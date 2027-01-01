@@ -912,6 +912,14 @@ function supprimerOuverture(k, o) {
   sauver();
 }
 
+/** Retire l'ouverture d'entrée d'une pièce de départ (sans lien) : elle n'a alors plus d'ouverture sur le mur 1. */
+function supprimerEntree(k) {
+  const S = salles(etat)[k];
+  Object.assign(S.entree.porte, { largeur: null, hauteur: null, allege: null, distanceCoinGauche: null, vitreHaut: false, vitreBas: false });
+  etat.communes = (etat.communes || []).filter((c) => !((c.a.salle === k && c.a.ref === 'entree') || (c.b.salle === k && c.b.ref === 'entree')));
+  sauver();
+}
+
 function ajusterOuvertures(i, n) {
   const liste = etat.ouvertures.filter((o) => o.mur === i);
   for (let k = liste.length; k < n; k++) etat.ouvertures.push(nouvelleOuv(i));
@@ -2065,6 +2073,17 @@ function carteSelection(sl) {
   const nomO = (o, j) => `${o.type ? LIBELLE[o.type] : 'Ouverture'} ${j + 1}`;
   const btn = (attr, txt, cls = '') => `<button type="button" ${cls ? `class="${cls}" ` : ''}style="flex:none" ${attr}>${txt}</button>`;
   const titre = `<p class="resume centre"><b>« ${nom} » · mur ${murChoisi + 1}</b>`;
+  if (sousMenu && sousMenu.entree) {
+    const reliee = sl.some((x) => x && x.lien && x.lien.de === pieceChoisie && x.lien.ouv === 'entree');
+    if (sousMenu.suppr) {
+      return `<div class="carte" style="border-color:var(--danger)">${titre} · ouverture d'entrée</b></p><p class="aide centre">Supprimer cette ouverture ? Le mur 1 n'aura plus d'ouverture d'entrée. Cette suppression est définitive.</p>
+        <div class="lignes" style="flex-direction:column;gap:8px">${btn('data-m="supprEntreeOui"', 'Oui, supprimer', 'danger')}${btn('data-m="supprEntreeNon"', 'Non, la garder', 'sec')}</div></div>`;
+    }
+    return `<div class="carte">${titre} · ouverture d'entrée</b></p>
+      <div class="lignes" style="flex-direction:column;gap:8px">${btn('data-m="modEntree"', 'Modifier cette ouverture')}${reliee ? '' : btn('data-m="supprEntree"', 'Supprimer cette ouverture', 'danger')}</div>
+      ${reliee ? '<p class="aide centre">Cette ouverture relie une autre pièce (par exemple une terrasse) : supprimez d\'abord cette pièce pour pouvoir la retirer.</p>' : ''}
+      <div class="lignes" style="margin-top:12px">${btn('data-m="retOuv"', '‹ Les ouvertures du mur', 'sec')}</div></div>`;
+  }
   if (sousMenu && sousMenu.o) {
     const j = surMur.findIndex((x) => x.o === sousMenu.o);
     if (j < 0) { sousMenu = 'ouv'; } else if (sousMenu.suppr) {
@@ -2080,7 +2099,7 @@ function carteSelection(sl) {
     const el = [];
     if (murChoisi === 0) {
       const lib = S.lien ? (estRefTremie(S.lien.ouv) ? `Le départ depuis la trémie de « ${esc(nomP(S.lien.de))} »` : `L'ouverture partagée avec « ${esc(nomP(S.lien.de))} »`) : (() => { const t = S.entree && S.entree.porte && S.entree.porte.type; return t && t !== 'porte' ? `La première ouverture · ${LIBELLE[t].toLowerCase()}` : 'La porte d\'entrée'; })();
-      el.push(btn('data-elem="entree"', lib));
+      el.push(btn('data-elem="entree"', !S.lien && !(S.entree && S.entree.porte && S.entree.porte.largeur > 0) ? 'L\'ouverture d\'entrée : à définir (supprimée)' : lib));
     }
     surMur.forEach(({ o }, j) => el.push(btn(`data-oi="${j}"`, `${nomO(o, j)}${o.largeur > 0 ? ' · ' + fmt(o.largeur) + ' cm' : ''}`)));
     el.push(btn('data-m="ajoutOuv"', '＋ Ajouter une ouverture', 'sec'));
@@ -2354,11 +2373,18 @@ function etapePieces() {
       else if (m === 'ajoutOuv') modifierPiece(k, { type: 'nouvelleOuv', i });
       else if (m === 'modOuv') modifierPiece(k, { type: 'ouv', o: sousMenu.o });
       else if (m === 'supprOuv') { sousMenu = { o: sousMenu.o, suppr: true }; maj(); }
+      else if (m === 'modEntree') modifierPiece(k, { type: 'entree' });
+      else if (m === 'supprEntree') { sousMenu = { entree: true, suppr: true }; maj(); }
+      else if (m === 'supprEntreeNon') { sousMenu = { entree: true }; maj(); }
+      else if (m === 'supprEntreeOui') { supprimerEntree(k); sousMenu = 'ouv'; maj(); }
       else if (m === 'supprNon') { sousMenu = { o: sousMenu.o }; maj(); }
       else if (m === 'supprOui') { supprimerOuverture(k, sousMenu.o); sousMenu = 'ouv'; maj(); }
     }));
     zone.querySelectorAll('[data-oi]').forEach((b) => b.addEventListener('click', () => { sousMenu = { o: surMurCourant()[Number(b.dataset.oi)] }; maj(); }));
-    zone.querySelectorAll('[data-elem]').forEach((b) => b.addEventListener('click', () => modifierPiece(pieceChoisie, { type: 'entree' })));
+    zone.querySelectorAll('[data-elem]').forEach((b) => b.addEventListener('click', () => {
+      const Sx = salles(etat)[pieceChoisie];
+      if (!Sx.lien && Sx.entree.porte.largeur > 0) { sousMenu = { entree: true }; maj(); } else modifierPiece(pieceChoisie, { type: 'entree' });
+    }));
     zone.querySelectorAll('[data-fix]').forEach((b) => b.addEventListener('click', () => {
       memoriser();
       const [k, along, normal] = b.dataset.fix.split(':');
