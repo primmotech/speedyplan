@@ -284,6 +284,7 @@ const ETAPES_ETAGE = () => [
 
 /** Modification d'un seul élément (depuis le plan des pièces ou la 3D) : le guide reste cloisonné aux écrans de cet élément. */
 let cloison = null; // { type, i?, o? }
+let instantane = null; // copie de la fiche avant une modification ciblée : « Annuler » la restaure
 function filtrerCloison(P) {
   if (!cloison) return P;
   const c = cloison, idx = (t) => P.findIndex((e) => e.t === t);
@@ -365,7 +366,9 @@ function barre() {
   bt.textContent = en3d ? '✕ Fermer' : '3D';
   const b2 = $('#b2d');
   b2.hidden = en3d || bt.hidden || !P.some((e) => e.t === 'Pièces') || P[i].t === 'Pièces'; // en 3D, « Plan 2D » est déjà dans la vue : un seul bouton en haut (Fermer)
-  $('#prec').disabled = i === 0;
+  const annulable = (cloison || soloEp != null) && instantane;
+  $('#prec').disabled = i === 0 && !annulable;
+  $('#prec').textContent = annulable ? '✕ Annuler' : '‹ Précédent';
   const fin = i === P.length - 1;
   $('#suiv').disabled = fin && !cloison;
   $('#suiv').textContent = fin && cloison ? 'Terminer ✓' : 'Suivant ›';
@@ -404,8 +407,19 @@ function aller(i) {
   rendre();
   window.scrollTo(0, 0);
 }
-$('#prec').addEventListener('click', () => aller(etat.etape - 1));
-$('#suiv').addEventListener('click', () => { if (cloison && etat.etape >= parcours().length - 1) { cloison = null; versEtape('Pièces'); } else aller(etat.etape + 1); });
+/** Abandonne la modification ciblée en cours : la fiche retrouve l'état d'avant, et on revient au plan des pièces. */
+function annulerModif() {
+  let f = null;
+  try { f = depuis(JSON.parse(instantane)); } catch { f = null; }
+  arreterBoussole();
+  cloison = null; soloEp = null; instantane = null;
+  if (f) etat = f;
+  ajoutPiece = false; ouvChoisie = null; pieceChoisie = null; murChoisi = null; sousMenu = null;
+  sauver();
+  versEtape('Pièces');
+}
+$('#prec').addEventListener('click', () => { if ((cloison || soloEp != null) && instantane) annulerModif(); else aller(etat.etape - 1); });
+$('#suiv').addEventListener('click', () => { if (cloison && etat.etape >= parcours().length - 1) { cloison = null; instantane = null; versEtape('Pièces'); } else aller(etat.etape + 1); });
 
 let en3d = false; // la vue 3D est ouverte par-dessus l'écran en cours (bouton 3D de l'en-tête)
 function ouvrir3d() {
@@ -428,11 +442,32 @@ function rendre() {
       if (tr) etat.tremieLiee = polygoneTremieEtage(etat, etat.lien, tr);
     }
   } // les plans de mesure restent dans la vue de la personne
-  barre();
-  const P = parcours();
-  etat.etape = Math.min(etat.etape, P.length - 1);
-  P[etat.etape].f();
+  try {
+    barre();
+    const P = parcours();
+    etat.etape = Math.min(etat.etape, P.length - 1);
+    P[etat.etape].f();
+  } catch (err) { ecranSecours(err); return; }
   document.documentElement.style.setProperty('--hh', `${$('header').offsetHeight}px`);
+}
+
+/** Écran de secours : si un écran ne peut pas s'afficher, la personne n'est jamais bloquée (retour aux pièces, fichier, remise à zéro). */
+function ecranSecours(err) {
+  console.error(err);
+  cloison = null; soloEp = null; en3d = false;
+  const a = $('#sommaire'); if (a) a.remove();
+  app.innerHTML = `<div class="carte"><h2>Cet écran ne peut pas s'afficher</h2>
+    <p class="aide">Une donnée de la fiche pose problème (${esc(err && err.message ? err.message : err)}). Rien n'est perdu : vous pouvez revenir en arrière, recharger un fichier enregistré ou repartir de zéro.</p></div>
+    <div class="lignes" style="margin-bottom:12px">
+      <button id="sosDebut" type="button">Revenir au début</button>
+      <button id="sosAnnule" type="button" class="sec" ${instantane ? '' : 'hidden'}>Annuler la dernière modification</button>
+    </div>
+    ${BOUTONS_FICHIER}
+    <div class="lignes" style="margin-top:16px"><button id="sosSuppr" type="button" class="danger">Supprimer tout le plan</button></div>`;
+  $('#sosDebut').addEventListener('click', () => { etat.etape = 0; sauver(); rendre(); });
+  $('#sosAnnule').addEventListener('click', () => { if (instantane) { try { etat = depuis(JSON.parse(instantane)) || etat; } catch { /* copie illisible */ } instantane = null; sauver(); etat.etape = 0; rendre(); } });
+  $('#sosSuppr').addEventListener('click', supprimerFiche);
+  lierFichier();
 }
 
 // ---------- Fenêtres de dialogue (internes à l'application) ----------
@@ -874,7 +909,7 @@ function majMurs() {
     if (p.largeur > 0 && p.distanceCoinGauche != null && p.distanceCoinGauche + p.largeur > murs[0].longueur) {
       html += `<p class="danger-t">L'ouverture d'entrée dépasse la longueur du mur 1.</p>`;
     }
-    boutons += '<button id="bSuite" type="button">Suite : les ouvertures des murs ›</button><button id="bRouvrir" type="button" class="sec">Ajouter ou corriger des murs</button>';
+    boutons += (cloison ? '' : '<button id="bSuite" type="button">Suite : les ouvertures des murs ›</button>') + '<button id="bRouvrir" type="button" class="sec">Ajouter ou corriger des murs</button>';
     st.innerHTML = `<div class="carte">${html}</div><div class="lignes" style="margin-bottom:12px">${boutons}</div>`;
     const rep = $('#bRep');
     if (rep) rep.addEventListener('click', () => {
@@ -882,7 +917,7 @@ function majMurs() {
       sauver(); rendreLignes(); majMurs();
     });
     $('#bRouvrir').addEventListener('click', () => { etat.piece.ferme = false; sauver(); rendreLignes(); majMurs(); });
-    $('#bSuite').addEventListener('click', () => aller(etat.etape + 1));
+    if ($('#bSuite')) $('#bSuite').addEventListener('click', () => aller(etat.etape + 1));
   }
 }
 
@@ -1904,6 +1939,7 @@ function indexEtape(cible) {
 }
 
 function modifierPiece(k, cible = null) {
+  instantane = JSON.stringify(etat);
   if (cible && cible.type === 'hauteur') { // la pièce passe en hauteurs mur par mur (certaines fiches n'ont pas encore de réglage de plafond)
     const P0 = salles(etat)[k];
     if (!P0.hauteurs) P0.hauteurs = {};
