@@ -370,6 +370,18 @@ export function deplacerMur(room, w, delta) {
 }
 
 /**
+ * Corrige une alerte d'alignement { piece, murA, murB, d, v } de la pièce j en déplaçant un mur (changement d'une distance intérieure) :
+ * cote 'b' = le mur de la pièce j, 'a' = le mur de l'autre pièce. Avec essai = true, vérifie seulement que c'est possible. Modifie sl sinon.
+ */
+export function corrigerAlerte(sl, j, m, cote, essai = false) {
+  const ps = poses(sl);
+  if (!ps[j] || !ps[m.piece]) return false;
+  const salle = cote === 'b' ? sl[j] : sl[m.piece], mur = cote === 'b' ? m.murB : m.murA;
+  const delta = cote === 'b' ? (() => { const nB = murGlobal(sl[j], ps[j], m.murB, 'int').n; return m.v.x * nB.x + m.v.y * nB.y; })() : m.d;
+  return deplacerMur(essai ? structuredClone(salle) : salle, mur, delta);
+}
+
+/**
  * Réaligne tout un étage. 1) on déplace les pièces pour que les façades prolongées coïncident ;
  * 2) on déplace ensuite les murs intérieurs (en changeant les distances intérieures des pièces) pour que ceux qui se prolongent coïncident.
  * Tous les écarts de moins de tol cm. Modifie sl (les liens et les murs des pièces). Renvoie un rapport.

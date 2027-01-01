@@ -6,7 +6,7 @@ import { construireTout, dessiner } from './vue3d.js';
 import { nouvelleTremie, origineTremie, refTremie, estRefTremie, indexTremie, polygoneTremieEtage } from './tremie.js';
 import { nouvelEscalier, ajusterJonctions, texteEscalier, emprise, GIRON_DEFAUT, geometrieSeule, ajusterALaTremie, voleesLibres, valeursEscalier, geometrieEscalier, hauteurAFranchir } from './escalier.js';
 import { planTremieSVG, planDepartSVG, planEscalierSeulSVG } from './plantremie.js';
-import { salles, poses, etagesSalles, ecartCommune, ouverturesVoisines, miroirOuverture, niveauSol, communesProbables, reajusterEtage, alignerSurDessous, raccorderHauteurs, TOLERANCE_REALIGNEMENT, nomSalle, ouvertureDe, rotationDeg, aligner, chevauchements, corriger, ouvertureLibres, entreeDepuis, texteDecalage, planEnsembleSVG } from './assemblage.js';
+import { salles, poses, etagesSalles, ecartCommune, ouverturesVoisines, miroirOuverture, niveauSol, corrigerAlerte, communesProbables, reajusterEtage, alignerSurDessous, raccorderHauteurs, TOLERANCE_REALIGNEMENT, nomSalle, ouvertureDe, rotationDeg, aligner, chevauchements, corriger, ouvertureLibres, entreeDepuis, texteDecalage, planEnsembleSVG } from './assemblage.js';
 import { porteFace, murEpaisseur, porteOuverture, boussole, ouvFace, seuilPassage, murFace, ouvertureHaut, murVide, murOuvertures, pictogramme } from './dessins.js';
 
 const CLE = 'speedyplan.v2';
@@ -2195,7 +2195,12 @@ function etapePieces() {
       alignInfo = infoAlign;
     }
     infoAlign = alignInfo;
-    const alertesAlign = alignAlertes.map((m) => `<div class="carte" style="border-color:#ff6b6b"><p class="resume"><b>Murs presque alignés, mais décalés de ${fmt(Math.abs(m.d))} cm</b> (plus que ${fmt(1.5)} cm) : mur ${m.murA + 1} de « ${esc(nomP(m.piece))} » et mur ${m.murB + 1} de « ${esc(nomP(sl.length - 1))} ». Vérifiez vos mesures.</p></div>`).join('');
+    const alertesAlign = alignAlertes.map((m, ia) => {
+      const B = (c) => corrigerAlerte(sl, sl.length - 1, m, c, true);
+      const bouton = (c, t) => (B(c) ? `<button type="button" class="sec" style="flex:none;white-space:normal" data-corr="${ia}:${c}">${t}</button>` : '');
+      const btns = bouton('b', `Aligner : déplacer le mur ${m.murB + 1} de « ${esc(nomP(sl.length - 1))} »`) + bouton('a', `Aligner : déplacer le mur ${m.murA + 1} de « ${esc(nomP(m.piece))} »`);
+      return `<div class="carte" style="border-color:#ff6b6b"><p class="resume"><b>Murs presque alignés, mais décalés de ${fmt(Math.abs(m.d))} cm</b> (plus que ${fmt(1.5)} cm) : mur ${m.murA + 1} de « ${esc(nomP(m.piece))} » et mur ${m.murB + 1} de « ${esc(nomP(sl.length - 1))} ». Vérifiez vos mesures, ou alignez-les d'un geste (la dimension intérieure de la pièce change de ${fmt(Math.abs(m.d))} cm).</p>${btns ? `<div class="lignes" style="flex-direction:column;gap:8px">${btns}</div>` : ''}</div>`;
+    }).join('');
     const ps = poses(sl);
     const mal = chevauchements(sl, ps);
     const alertes = mal.map(([a, b]) => {
@@ -2242,6 +2247,11 @@ function etapePieces() {
     if (bsn) bsn.addEventListener('click', () => { confirmSuppr = false; maj(); });
     const bt = $('#bTrem');
     if (bt) bt.addEventListener('click', () => modifierPiece(pieceChoisie, { type: 'tremies' }));
+    zone.querySelectorAll('[data-corr]').forEach((b) => b.addEventListener('click', () => {
+      const [ia, c] = b.dataset.corr.split(':'), m = alignAlertes[Number(ia)];
+      if (m && corrigerAlerte(sl, sl.length - 1, m, c)) { alignFait = false; alignInfo = ''; alignAlertes = []; sauver(); }
+      maj();
+    }));
     zone.querySelectorAll('[data-commune]').forEach((b) => b.addEventListener('click', () => { communeOuverte = Number(b.dataset.commune); maj(); }));
     zone.querySelectorAll('[data-comm-edit]').forEach((b) => b.addEventListener('click', () => {
       const [i, cote] = b.dataset.commEdit.split(':'), c = etat.communes[Number(i)], x = c[cote];
