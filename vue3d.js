@@ -353,17 +353,100 @@ export function projeter(m, w, h, cam, devant = false) {
   return res.sort((a, b) => (a.niv - b.niv) * sens || b.d - a.d);
 }
 
+let tampon = null; // canevas intermédiaire réutilisé entre deux images
+
+/**
+ * Dessin avec tampon de profondeur : chaque pixel montre la face réellement la plus proche de l'observateur,
+ * quel que soit l'angle de vue (plus de murs qui en traversent d'autres). Les faces opaques s'écrivent d'abord,
+ * puis le verre et les vantaux, fondus par-dessus, de l'arrière vers l'avant.
+ */
 export function dessiner(ctx, w, h, m, cam, devant = false) {
   ctx.clearRect(0, 0, w, h);
-  for (const f of projeter(m, w, h, cam, devant)) {
-    ctx.beginPath();
-    f.P.forEach((p, i) => (i ? ctx.lineTo(p.X, p.Y) : ctx.moveTo(p.X, p.Y)));
-    ctx.closePath();
-    for (const g of f.T || []) { g.forEach((p, i) => (i ? ctx.lineTo(p.X, p.Y) : ctx.moveTo(p.X, p.Y))); ctx.closePath(); }
-    ctx.fillStyle = f.fill;
-    ctx.fill('evenodd');
-    ctx.strokeStyle = f.kind === 'glass' || f.kind === 'door' ? f.fill : 'rgba(15,20,25,0.55)';
-    ctx.lineWidth = f.kind === 'floor' ? 0 : 0.8;
-    if (ctx.lineWidth) ctx.stroke();
+  const liste = projeter(m, w, h, cam, devant);
+  if (!liste.length) return;
+  const dpr = (ctx.getTransform && ctx.getTransform().a) || 1;
+  const sur = dpr < 2 ? 2 : 1; // sur-échantillonnage pour lisser les bords sur les écrans peu denses
+  const k = dpr * sur;
+  const W = Math.max(1, Math.round(w * k)), H = Math.max(1, Math.round(h * k));
+  if (!tampon) tampon = document.createElement('canvas');
+  if (tampon.width !== W || tampon.height !== H) { tampon.width = W; tampon.height = H; }
+  const tc = tampon.getContext('2d');
+  const img = tc.createImageData(W, H);
+  const px = img.data, prof = new Float32Array(W * H).fill(Infinity);
+
+  const couleur = (fill) => { const v = fill.match(/[\d.]+/g).map(Number); return { r: v[0], g: v[1], b: v[2], a: v.length > 3 ? v[3] : 1 }; };
+  const plan = (P) => { // profondeur affine en (X, Y) : d = d0 + gx·(X − X0) + gy·(Y − Y0)
+    const a = P[0];
+    let meilleur = 0, b = null, c = null;
+    for (let i = 1; i < P.length; i++) for (let j = i + 1; j < P.length; j++) {
+      const ar = Math.abs((P[i].X - a.X) * (P[j].Y - a.Y) - (P[j].X - a.X) * (P[i].Y - a.Y));
+      if (ar > meilleur) { meilleur = ar; b = P[i]; c = P[j]; }
+    }
+    if (meilleur < 1e-6) return null;
+    const ux = b.X - a.X, uy = b.Y - a.Y, vx = c.X - a.X, vy = c.Y - a.Y, det = ux * vy - vx * uy;
+    const du = b.d - a.d, dv = c.d - a.d;
+    return { X0: a.X, Y0: a.Y, d0: a.d, gx: (du * vy - dv * uy) / det, gy: (dv * ux - du * vx) / det };
+  };
+  const BIAIS = 0.02; // cm : tolérance de profondeur entre faces quasi confondues (la dernière dessinée l'emporte)
+  const remplir = (anneaux, pl, col, ecrire) => {
+    const ar = [];
+    for (const A of anneaux) for (let i = 0; i < A.length; i++) { const p = A[i], q = A[(i + 1) % A.length]; if (p.Y !== q.Y) ar.push(p.Y < q.Y ? [p.X, p.Y, q.X, q.Y] : [q.X, q.Y, p.X, p.Y]); }
+    if (!ar.length) return;
+    let ymin = Infinity, ymax = -Infinity;
+    for (const e of ar) { if (e[1] < ymin) ymin = e[1]; if (e[3] > ymax) ymax = e[3]; }
+    const y0 = Math.max(0, Math.ceil(ymin - 0.5)), y1 = Math.min(H - 1, Math.ceil(ymax - 0.5) - 1);
+    for (let y = y0; y <= y1; y++) {
+      const yc = y + 0.5, xs = [];
+      for (const e of ar) if (yc >= e[1] && yc < e[3]) xs.push(e[0] + ((yc - e[1]) / (e[3] - e[1])) * (e[2] - e[0]));
+      xs.sort((p, q) => p - q);
+      for (let t = 0; t + 1 < xs.length; t += 2) {
+        const xa = Math.max(0, Math.ceil(xs[t] - 0.5)), xb = Math.min(W - 1, Math.ceil(xs[t + 1] - 0.5) - 1);
+        for (let x = xa; x <= xb; x++) {
+          const d = pl.d0 + pl.gx * (x + 0.5 - pl.X0) + pl.gy * (y + 0.5 - pl.Y0), o = y * W + x;
+          if (d > prof[o] + BIAIS) continue;
+          const q = o * 4;
+          if (col.a >= 1) { px[q] = col.r; px[q + 1] = col.g; px[q + 2] = col.b; px[q + 3] = 255; }
+          else {
+            const a = col.a, a0 = px[q + 3] / 255, s = a + a0 * (1 - a);
+            px[q] = (col.r * a + px[q] * a0 * (1 - a)) / s; px[q + 1] = (col.g * a + px[q + 1] * a0 * (1 - a)) / s; px[q + 2] = (col.b * a + px[q + 2] * a0 * (1 - a)) / s; px[q + 3] = s * 255;
+          }
+          if (ecrire) prof[o] = d;
+        }
+      }
+    }
+  };
+  const trait = (A, B, pl, col) => { // arête : une ligne d'un pixel, testée en profondeur
+    const n = Math.ceil(Math.max(Math.abs(B.X - A.X), Math.abs(B.Y - A.Y))) + 1;
+    for (let i = 0; i <= n; i++) {
+      const X = A.X + ((B.X - A.X) * i) / n, Y = A.Y + ((B.Y - A.Y) * i) / n, x = Math.floor(X), y = Math.floor(Y);
+      if (x < 0 || y < 0 || x >= W || y >= H) continue;
+      const d = pl.d0 + pl.gx * (X - pl.X0) + pl.gy * (Y - pl.Y0), o = y * W + x;
+      if (d - 0.5 > prof[o]) continue;
+      const q = o * 4, a = col.a, a0 = px[q + 3] / 255, s = a + a0 * (1 - a);
+      px[q] = (col.r * a + px[q] * a0 * (1 - a)) / s; px[q + 1] = (col.g * a + px[q + 1] * a0 * (1 - a)) / s; px[q + 2] = (col.b * a + px[q + 2] * a0 * (1 - a)) / s; px[q + 3] = s * 255;
+    }
+  };
+  const mise = (p) => ({ X: p.X * k, Y: p.Y * k, d: p.d });
+  const prep = liste.map((f) => ({ f, P: f.P.map(mise), T: (f.T || []).map((g) => g.map(mise)) }));
+  const BORD = { r: 15, g: 20, b: 25, a: 0.55 };
+  for (const { f, P, T } of prep) {
+    if (f.kind === 'glass' || f.kind === 'door') continue;
+    const pl = plan(P);
+    if (!pl) continue;
+    remplir([P, ...T], pl, couleur(f.fill), true);
   }
+  for (const { f, P, T } of prep) { // arêtes des faces opaques (pas des sols)
+    if (f.kind === 'glass' || f.kind === 'door' || f.kind === 'floor') continue;
+    const pl = plan(P);
+    if (!pl) continue;
+    for (const A of [P, ...T]) for (let i = 0; i < A.length; i++) trait(A[i], A[(i + 1) % A.length], pl, BORD);
+  }
+  for (const { f, P, T } of prep) { // verre et vantaux, de l'arrière vers l'avant
+    if (f.kind !== 'glass' && f.kind !== 'door') continue;
+    const pl = plan(P);
+    if (!pl) continue;
+    remplir([P, ...T], pl, couleur(f.fill), false);
+  }
+  tc.putImageData(img, 0, 0);
+  ctx.drawImage(tampon, 0, 0, w, h);
 }
