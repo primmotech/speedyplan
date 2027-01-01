@@ -6,7 +6,7 @@ import { construireTout, dessiner } from './vue3d.js';
 import { nouvelleTremie, origineTremie, refTremie, estRefTremie, indexTremie, polygoneTremieEtage } from './tremie.js';
 import { nouvelEscalier, ajusterJonctions, texteEscalier, emprise, GIRON_DEFAUT, geometrieSeule, ajusterALaTremie, voleesLibres, valeursEscalier, geometrieEscalier, hauteurAFranchir } from './escalier.js';
 import { planTremieSVG, planDepartSVG, planEscalierSeulSVG } from './plantremie.js';
-import { salles, poses, etagesSalles, ecartCommune, ouverturesVoisines, miroirOuverture, niveauSol, corrigerAlerte, communesProbables, reajusterEtage, alignerSurDessous, raccorderHauteurs, TOLERANCE_REALIGNEMENT, nomSalle, ouvertureDe, rotationDeg, aligner, chevauchements, corriger, ouvertureLibres, entreeDepuis, texteDecalage, planEnsembleSVG } from './assemblage.js';
+import { salles, poses, etagesSalles, ecartCommune, ouverturesVoisines, miroirOuverture, niveauSol, corrigerAlerte, effetCorrection, communesProbables, reajusterEtage, alignerSurDessous, raccorderHauteurs, TOLERANCE_REALIGNEMENT, nomSalle, ouvertureDe, rotationDeg, aligner, chevauchements, corriger, ouvertureLibres, entreeDepuis, texteDecalage, planEnsembleSVG } from './assemblage.js';
 import { porteFace, murEpaisseur, porteOuverture, boussole, ouvFace, seuilPassage, murFace, ouvertureHaut, murVide, murOuvertures, pictogramme } from './dessins.js';
 
 const CLE = 'speedyplan.v2';
@@ -2202,9 +2202,20 @@ function etapePieces() {
         return `<div class="carte" style="border-color:#ff6b6b"><button type="button" class="sec" data-alerte="${ia}" style="flex:none;text-align:left;white-space:normal">⚠ Murs presque alignés, décalés de ${fmt(Math.abs(m.d))} cm : ${resume}. Touchez pour corriger.</button></div>`;
       }
       const zm = { a: { salle: m.piece, mur: m.murA }, b: { salle: last, mur: m.murB } };
-      const apres = (c) => { const cl = structuredClone(etat); const sc = salles(cl); corrigerAlerte(sc, sc.length - 1, m, c); return planEnsembleSVG(cl, { zoomMurs: zm }); };
-      const option = (c, t) => (corrigerAlerte(sl, last, m, c, true) ? `<div class="carte"><p class="resume centre"><b>${t}</b></p><div class="plan" style="margin:8px 0">${apres(c)}</div>
-        <button type="button" data-corr="${ia}:${c}">Valider cette correction</button></div>` : '');
+      const effets = {};
+      for (const c of ['a', 'b', 'c']) { const cl = structuredClone(etat), sc = salles(cl); effets[c] = { ...effetCorrection(salles(etat), sc, sc.length - 1, m, c), cl }; }
+      const meilleur = ['b', 'a', 'c'].filter((c) => effets[c].ok).sort((p, q) => effets[p].nouvelles.length - effets[q].nouvelles.length)[0];
+      const option = (c, t) => {
+        const ef = effets[c];
+        if (!ef.ok) return '';
+        const sc = salles(ef.cl);
+        const nom = (x) => esc(nomSalle(sc[x], x));
+        const verdict = ef.nouvelles.length
+          ? `<p class="aide centre" style="color:#f0b429">⚠ Résout cet écart mais en crée ${ef.nouvelles.length > 1 ? 'd\'autres' : 'un autre'} : ${ef.nouvelles.map((x) => `mur ${x.murA + 1} de « ${nom(x.piece)} » et mur ${x.murB + 1} de « ${nom(x.salle)} » (${fmt(Math.abs(x.d))} cm)`).join(' ; ')}.</p>`
+          : '<p class="aide centre" style="color:#7ee787">✓ Résout cet écart sans en créer d\'autre.</p>';
+        return `<div class="carte"><p class="resume centre"><b>${t}${c === meilleur ? ' · recommandé' : ''}</b></p>${verdict}<div class="plan" style="margin:8px 0">${planEnsembleSVG(ef.cl, { zoomMurs: zm })}</div>
+        <button type="button" data-corr="${ia}:${c}">Valider cette correction</button></div>`;
+      };
       return `<div class="carte" style="border-color:#ff6b6b"><p class="resume centre"><b>Murs presque alignés : ${resume}</b></p>
         <div class="plan" style="margin:8px 0">${planEnsembleSVG(etat, { zoomMurs: zm })}</div>
         <p class="aide centre"><span style="color:#ff6b6b">■</span> ${nA} · <span style="color:#f0b429">■</span> ${nB} · vues de dessus, écart de ${fmt(Math.abs(m.d))} cm</p>

@@ -385,6 +385,24 @@ export function corrigerAlerte(sl, j, m, cote, essai = false) {
   return true;
 }
 
+/** Tous les murs presque alignés (écart au-delà de la tolérance) de l'étage : [{ piece, murA, salle, murB, d }]. */
+export function toutesAlertes(sl) {
+  const ps = poses(sl), res = [];
+  sl.forEach((_, j) => { for (const m of alignements(sl, ps, j, { faces: ['ext', 'int'] }).alertes) res.push({ piece: m.piece, murA: m.murA, salle: j, murB: m.murB, d: m.d }); });
+  return res;
+}
+
+/**
+ * Effet d'une correction sur l'ensemble du plan (essayée sur une copie) : { ok, nouvelles } où nouvelles = alertes qui n'existaient pas avant.
+ * sl est celui de la fiche (non modifié) ; copier(etat) fournit une copie profonde et salles(copie) ses pièces.
+ */
+export function effetCorrection(sl, slCopie, j, m, cote) {
+  const avant = new Set(toutesAlertes(sl).map((x) => `${x.piece}:${x.murA}:${x.salle}:${x.murB}`));
+  if (!corrigerAlerte(slCopie, j, m, cote)) return { ok: false, nouvelles: [] };
+  const nouvelles = toutesAlertes(slCopie).filter((x) => !avant.has(`${x.piece}:${x.murA}:${x.salle}:${x.murB}`));
+  return { ok: true, nouvelles };
+}
+
 /**
  * Réaligne tout un étage. 1) on déplace les pièces pour que les façades prolongées coïncident ;
  * 2) on déplace ensuite les murs intérieurs (en changeant les distances intérieures des pièces) pour que ceux qui se prolongent coïncident.
