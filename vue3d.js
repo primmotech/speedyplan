@@ -341,7 +341,7 @@ function pairesCoplanaires(faces) {
   return res;
 }
 
-const COULEURS = { sol: [52, 66, 52], inner: [58, 82, 105], outer: [86, 118, 148], cap: [150, 180, 205], reveal: [105, 134, 160], floor: [34, 50, 64], stair: [214, 170, 90], stairR: [150, 115, 60] };
+const COULEURS = { sol: [52, 66, 52], inner: [58, 82, 105], outer: [86, 118, 148], cap: [150, 180, 205], reveal: [105, 134, 160], floor: [34, 50, 64], stair: [150, 180, 205], stairR: [86, 118, 148], door: [86, 118, 148] }; // marches et portes : teintes des murs (seul le verre reste translucide)
 const LUMIERE = (() => { const v = [-0.35, -0.5, 0.8], l = Math.hypot(...v); return v.map((x) => x / l); })();
 
 function normale(pts) {
@@ -385,7 +385,6 @@ export function projeter(m, w, h, cam, devant = false) {
     const d = f.kind === 'floor' ? 1e9 - (f.z || 0) : P.reduce((s, p) => s + p.d, 0) / P.length;
     let fill;
     if (f.kind === 'glass') fill = 'rgba(127,214,255,0.35)';
-    else if (f.kind === 'door') fill = 'rgba(240,180,41,0.7)';
     else {
       const n = normale(f.pts);
       const k = 0.55 + 0.45 * Math.abs(n[0] * LUMIERE[0] + n[1] * LUMIERE[1] + n[2] * LUMIERE[2]);
@@ -488,19 +487,19 @@ export function dessiner(ctx, w, h, m, cam, devant = false) {
   const prep = liste.map((f) => ({ f, P: f.P.map(mise), T: (f.T || []).map((g) => g.map(mise)) }));
   const BORD = { r: 15, g: 20, b: 25, a: 0.55 };
   for (const { f, P, T } of prep) {
-    if (f.kind === 'glass' || f.kind === 'door') continue;
+    if (f.kind === 'glass') continue;
     const pl = plan(P);
     if (!pl) continue;
     remplir([P, ...T], pl, couleur(f.fill), true);
   }
   for (const { f, P, T } of prep) { // arêtes des faces opaques (pas des sols)
-    if (f.kind === 'glass' || f.kind === 'door' || f.kind === 'floor' || f.kind === 'sol') continue;
+    if (f.kind === 'glass' || f.kind === 'floor' || f.kind === 'sol') continue;
     const pl = plan(P);
     if (!pl) continue;
     for (const A of [P, ...T]) for (let i = 0; i < A.length; i++) trait(A[i], A[(i + 1) % A.length], pl, BORD);
   }
   for (const { f, P, T } of prep) { // verre et vantaux, de l'arrière vers l'avant
-    if (f.kind !== 'glass' && f.kind !== 'door') continue;
+    if (f.kind !== 'glass') continue;
     const pl = plan(P);
     if (!pl) continue;
     remplir([P, ...T], pl, couleur(f.fill), false);
