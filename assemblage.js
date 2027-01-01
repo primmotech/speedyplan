@@ -848,7 +848,9 @@ export function planEnsembleSVG(etat, opt = {}) {
   const xs = tous.map((p) => p.x), ys = tous.map((p) => p.y);
   // Zoom sur une ouverture commune à deux pièces : on ne montre que les environs des deux ouvertures.
   const zA = opt.zoomCommune ? geoOuverture(sl, ps, opt.zoomCommune.a) : null, zB = opt.zoomCommune ? geoOuverture(sl, ps, opt.zoomCommune.b) : null;
-  const zoom = zA && zB ? { cx: (zA.c.x + zB.c.x) / 2, cy: (zA.c.y + zB.c.y) / 2, demi: Math.max(110, Math.max(zA.w, zB.w) * 1.6 + Math.hypot(zA.c.x - zB.c.x, zA.c.y - zB.c.y)) } : null;
+  const murZ = (z) => { const pl = poly[z.salle]; if (!pl) return null; const p = pl[z.mur], q = pl[(z.mur + 1) % pl.length]; return p && q ? { p, q, m: { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 }, L: Math.hypot(q.x - p.x, q.y - p.y) } : null; };
+  const mA = opt.zoomMurs ? murZ(opt.zoomMurs.a) : null, mB = opt.zoomMurs ? murZ(opt.zoomMurs.b) : null;
+  const zoom = mA && mB ? { cx: (mA.m.x + mB.m.x) / 2, cy: (mA.m.y + mB.m.y) / 2, demi: Math.max(120, Math.max(mA.L, mB.L) * 0.6 + Math.hypot(mA.m.x - mB.m.x, mA.m.y - mB.m.y)) } : zA && zB ? { cx: (zA.c.x + zB.c.x) / 2, cy: (zA.c.y + zB.c.y) / 2, demi: Math.max(110, Math.max(zA.w, zB.w) * 1.6 + Math.hypot(zA.c.x - zB.c.x, zA.c.y - zB.c.y)) } : null;
   const taille = zoom ? zoom.demi * 2 : Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), 200);
   const police = zoom ? taille / 30 : taille / 22, trait = zoom ? taille / 200 : taille / 170;
   const marge = police * 2.5;
@@ -876,6 +878,23 @@ export function planEnsembleSVG(etat, opt = {}) {
       const d = epMur(sl[j], i) + police * 1.3;
       svg += `<text x="${r2((p.x + q.x) / 2 + u.y * d)}" y="${r2((p.y + q.y) / 2 - u.x * d + police * 0.33)}" fill="#e6edf3" font-size="${r2(police * 1.15)}" font-weight="700" text-anchor="middle" pointer-events="none" ${FONT}>${r2(sl[j].piece.murs[i].longueur)}</text>`;
     });
+  }
+
+  // Deux murs presque alignés : en rouge (pièce A) et en jaune (pièce B), avec le nom de la pièce et l'écart qui les sépare.
+  if (mA && mB) {
+    for (const [mm, z, col] of [[mA, opt.zoomMurs.a, '#ff6b6b'], [mB, opt.zoomMurs.b, '#f0b429']]) {
+      svg += `<line x1="${r2(mm.p.x)}" y1="${r2(mm.p.y)}" x2="${r2(mm.q.x)}" y2="${r2(mm.q.y)}" stroke="${col}" stroke-width="${r2(trait * 4)}" stroke-linecap="round" pointer-events="none"/>`;
+      const pl = poly[z.salle], cx = pl.reduce((s, p) => s + p.x, 0) / pl.length, cy = pl.reduce((s, p) => s + p.y, 0) / pl.length;
+      const v = { x: cx - mm.m.x, y: cy - mm.m.y }, l = Math.hypot(v.x, v.y) || 1;
+      svg += `<text x="${r2(mm.m.x + (v.x / l) * police * 2.2)}" y="${r2(mm.m.y + (v.y / l) * police * 2.2 + police * 0.33)}" fill="${col}" font-size="${r2(police * 1.1)}" font-weight="700" text-anchor="middle" pointer-events="none" ${FONT}>${esc(nomSalle(sl[z.salle], z.salle))}</text>`;
+    }
+    const u = { x: (mA.q.x - mA.p.x) / mA.L, y: (mA.q.y - mA.p.y) / mA.L }, n = { x: u.y, y: -u.x };
+    const e = (mB.m.x - mA.m.x) * n.x + (mB.m.y - mA.m.y) * n.y;
+    if (Math.abs(e) > 0.05) {
+      const x1 = mA.m.x, y1 = mA.m.y, x2 = mA.m.x + n.x * e, y2 = mA.m.y + n.y * e;
+      svg += `<line x1="${r2(x1)}" y1="${r2(y1)}" x2="${r2(x2)}" y2="${r2(y2)}" stroke="#e6edf3" stroke-width="${r2(trait * 1.6)}" pointer-events="none"/>`;
+      svg += `<text x="${r2((x1 + x2) / 2 + u.x * police * 1.6)}" y="${r2((y1 + y2) / 2 + u.y * police * 1.6 + police * 0.33)}" fill="#e6edf3" font-size="${r2(police * 1.15)}" font-weight="700" text-anchor="middle" pointer-events="none" ${FONT}>${Math.abs(r2(e))} cm</text>`;
+    } else svg += `<text x="${r2(zoom.cx)}" y="${r2(zoom.cy + zoom.demi * 0.85)}" fill="#7ee787" font-size="${r2(police * 1.15)}" font-weight="700" text-anchor="middle" pointer-events="none" ${FONT}>alignés ✓</text>`;
   }
 
   // Mur choisi pour modification.
@@ -958,7 +977,7 @@ export function planEnsembleSVG(etat, opt = {}) {
   });
 
   // Les deux ouvertures censées être la même : l'une en rouge, l'autre en jaune, reliées par un trait pointillé.
-  if (zoom) {
+  if (zoom && opt.zoomCommune) {
     [[zA, '#ff6b6b', opt.zoomCommune.a], [zB, '#f0b429', opt.zoomCommune.b]].forEach(([g, col, ref]) => {
       const nn = { x: -g.u.y, y: g.u.x };
       const a2 = { x: g.A.x - nn.x * g.e, y: g.A.y - nn.y * g.e }, b2 = { x: g.B.x - nn.x * g.e, y: g.B.y - nn.y * g.e };

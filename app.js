@@ -1852,7 +1852,7 @@ function etapeVue3D() {
 }
 
 // ---------- Plusieurs pièces ----------
-let alignFait = false, alignInfo = '', alignAlertes = [];
+let alignFait = false, alignInfo = '', alignAlertes = [], alerteOuverte = null;
 let ajoutPiece = false; // l'écran « Pièces » est en train de faire choisir l'ouverture
 let ouvChoisie = null; // "pièce:ouverture"
 let pieceChoisie = null; // pièce touchée sur le plan, à modifier
@@ -2191,15 +2191,26 @@ function etapePieces() {
         infoAlign += `<div class="carte"><p class="resume">Alignement automatique : « ${esc(nomP(sl.length - 1))} » a été décalée de ${texteDecalage({ along: ra.applique.along, normal: ra.applique.normal })} pour aligner ${ra.auto.length} mur${ra.auto.length > 1 ? 's' : ''} (écarts d'au plus ${fmt(Math.max(...ra.auto.map((m) => Math.abs(m.d))))} cm).</p></div>`;
       }
       if (ra.conflit) infoAlign += '<div class="carte" style="border-color:#ff6b6b"><p class="resume">Des murs presque alignés demandent des décalages contraires : je n\'ai rien aligné sur ce sens. Vérifiez vos mesures.</p></div>';
-      alignAlertes = ra.alertes;
+      alignAlertes = ra.alertes; alerteOuverte = null;
       alignInfo = infoAlign;
     }
     infoAlign = alignInfo;
     const alertesAlign = alignAlertes.map((m, ia) => {
-      const B = (c) => corrigerAlerte(sl, sl.length - 1, m, c, true);
-      const bouton = (c, t) => (B(c) ? `<button type="button" class="sec" style="flex:none;white-space:normal" data-corr="${ia}:${c}">${t}</button>` : '');
-      const btns = bouton('b', `Aligner : déplacer le mur ${m.murB + 1} de « ${esc(nomP(sl.length - 1))} »`) + bouton('a', `Aligner : déplacer le mur ${m.murA + 1} de « ${esc(nomP(m.piece))} »`);
-      return `<div class="carte" style="border-color:#ff6b6b"><p class="resume"><b>Murs presque alignés, mais décalés de ${fmt(Math.abs(m.d))} cm</b> (plus que ${fmt(1.5)} cm) : mur ${m.murA + 1} de « ${esc(nomP(m.piece))} » et mur ${m.murB + 1} de « ${esc(nomP(sl.length - 1))} ». Vérifiez vos mesures, ou alignez-les d'un geste (la dimension intérieure de la pièce change de ${fmt(Math.abs(m.d))} cm).</p>${btns ? `<div class="lignes" style="flex-direction:column;gap:8px">${btns}</div>` : ''}</div>`;
+      const last = sl.length - 1, nA = esc(nomP(m.piece)), nB = esc(nomP(last));
+      const resume = `mur ${m.murA + 1} de « ${nA} » et mur ${m.murB + 1} de « ${nB} »`;
+      if (alerteOuverte !== ia) {
+        return `<div class="carte" style="border-color:#ff6b6b"><button type="button" class="sec" data-alerte="${ia}" style="flex:none;text-align:left;white-space:normal">⚠ Murs presque alignés, décalés de ${fmt(Math.abs(m.d))} cm : ${resume}. Touchez pour corriger.</button></div>`;
+      }
+      const zm = { a: { salle: m.piece, mur: m.murA }, b: { salle: last, mur: m.murB } };
+      const apres = (c) => { const cl = structuredClone(etat); const sc = salles(cl); corrigerAlerte(sc, sc.length - 1, m, c); return planEnsembleSVG(cl, { zoomMurs: zm }); };
+      const option = (c, t) => (corrigerAlerte(sl, last, m, c, true) ? `<div class="carte"><p class="resume centre"><b>${t}</b></p><div class="plan" style="margin:8px 0">${apres(c)}</div>
+        <button type="button" data-corr="${ia}:${c}">Valider cette correction</button></div>` : '');
+      return `<div class="carte" style="border-color:#ff6b6b"><p class="resume centre"><b>Murs presque alignés : ${resume}</b></p>
+        <div class="plan" style="margin:8px 0">${planEnsembleSVG(etat, { zoomMurs: zm })}</div>
+        <p class="aide centre"><span style="color:#ff6b6b">■</span> ${nA} · <span style="color:#f0b429">■</span> ${nB} · vues de dessus, écart de ${fmt(Math.abs(m.d))} cm</p>
+        <p class="aide centre">Vérifiez d'abord vos mesures. Sinon, choisissez le mur à déplacer : la dimension intérieure de cette pièce change de ${fmt(Math.abs(m.d))} cm. Aperçu du résultat :</p>
+        ${option('b', `Déplacer le mur ${m.murB + 1} de « ${nB} »`)}${option('a', `Déplacer le mur ${m.murA + 1} de « ${nA} »`)}
+        <div class="lignes"><button type="button" class="sec" data-alerte-fermer>Fermer</button></div></div>`;
     }).join('');
     const ps = poses(sl);
     const mal = chevauchements(sl, ps);
@@ -2247,9 +2258,11 @@ function etapePieces() {
     if (bsn) bsn.addEventListener('click', () => { confirmSuppr = false; maj(); });
     const bt = $('#bTrem');
     if (bt) bt.addEventListener('click', () => modifierPiece(pieceChoisie, { type: 'tremies' }));
+    zone.querySelectorAll('[data-alerte]').forEach((b) => b.addEventListener('click', () => { alerteOuverte = Number(b.dataset.alerte); maj(); }));
+    zone.querySelectorAll('[data-alerte-fermer]').forEach((b) => b.addEventListener('click', () => { alerteOuverte = null; maj(); }));
     zone.querySelectorAll('[data-corr]').forEach((b) => b.addEventListener('click', () => {
       const [ia, c] = b.dataset.corr.split(':'), m = alignAlertes[Number(ia)];
-      if (m && corrigerAlerte(sl, sl.length - 1, m, c)) { alignFait = false; alignInfo = ''; alignAlertes = []; sauver(); }
+      if (m && corrigerAlerte(sl, sl.length - 1, m, c)) { alignFait = false; alignInfo = ''; alignAlertes = []; alerteOuverte = null; sauver(); }
       maj();
     }));
     zone.querySelectorAll('[data-commune]').forEach((b) => b.addEventListener('click', () => { communeOuverte = Number(b.dataset.commune); maj(); }));
