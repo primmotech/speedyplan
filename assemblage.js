@@ -416,7 +416,7 @@ export function mitoyens(sl, ps = poses(sl), tol = TOLERANCE_ALIGNEMENT) {
 export function toutesAlertes(sl) {
   const ps = poses(sl), res = [];
   res.push(...mitoyens(sl, ps));
-  sl.forEach((_, j) => { for (const m of alignements(sl, ps, j, { faces: ['ext', 'int'] }).alertes) res.push({ piece: m.piece, murA: m.murA, salle: j, murB: m.murB, d: m.d }); });
+  sl.forEach((_, j) => { for (const m of alignements(sl, ps, j, { faces: ['ext', 'int'] }).alertes) res.push({ piece: m.piece, murA: m.murA, salle: j, murB: m.murB, d: m.d, v: m.v }); });
   return res;
 }
 
@@ -452,6 +452,66 @@ export function decalerPourCommune(sl, c, j) {
   if (!(Math.hypot(da, dn) < 100)) return null;
   dec.along = r2(dec.along + da); dec.normal = r2(dec.normal + dn);
   return { along: r2(da), normal: r2(dn) };
+}
+
+/** Indices (dans etat.communes) des ouvertures communes dont les valeurs ne concordent pas. */
+export function problemesCommunes(sl, ps, communes = []) {
+  const res = [];
+  communes.forEach((c, i) => {
+    const ec = ecartCommune(sl, ps, c.a, c.b);
+    if (ec && (Math.abs(ec.along) > 3 || Math.abs(ec.normal) > 3 || Math.abs(ec.largeur) > 2 || ec.angle > 2)) res.push(i);
+  });
+  return res;
+}
+
+/**
+ * Correction globale : on part des mesures et on cherche, pas à pas, la correction qui supprime le plus d'écarts (alignements, cloisons mitoyennes,
+ * ouvertures communes) en déplaçant le moins possible (somme des carrés des déplacements : un écart partagé entre deux murs coûte moins qu'un seul mur déplacé).
+ * verrous : murs « salle:mur » et décalages « dec:salle » dont la mesure est jugée bonne et qu'on ne touche pas.
+ * Renvoie { etat (copie corrigée), etapes: [{ type, salle, mur?, cm, cles, avec }], total (cm), avant, apres }. etat n'est pas modifié.
+ */
+export function planGlobal(etat, verrous = new Set()) {
+  const evaluer = (e) => { const sl = salles(e), ps = poses(sl); return { alertes: toutesAlertes(sl), communes: problemesCommunes(sl, ps, e.communes) }; };
+  const nb = (ev) => ev.alertes.length + ev.communes.length;
+  let cur = structuredClone(etat);
+  const etapes = [];
+  const avant = nb(evaluer(cur));
+  for (let tour = 0; tour < 30; tour++) {
+    const ev = evaluer(cur), base = nb(ev);
+    if (!base) break;
+    const cands = [];
+    for (const m of ev.alertes) for (const cote of ['c', 'a', 'b']) cands.push({ kind: 'mur', m, cote });
+    for (const ci of ev.communes) for (const cote of ['a', 'b']) cands.push({ kind: 'dec', ci, cote });
+    let best = null;
+    for (const c of cands) {
+      const cl = structuredClone(cur), sc = salles(cl);
+      let cout, pas;
+      if (c.kind === 'mur') {
+        const { m } = c, d = Math.abs(m.d);
+        const murs = [];
+        if (c.cote !== 'b') murs.push([m.piece, m.murA]);
+        if (c.cote !== 'a') murs.push([m.salle, m.murB]);
+        if (murs.some(([s, w]) => verrous.has(`${s}:${w}`))) continue;
+        if (!corrigerAlerte(sc, m.salle, m, c.cote)) continue;
+        const cm = c.cote === 'c' ? d / 2 : d;
+        cout = murs.length * cm * cm;
+        pas = murs.map(([s, w]) => ({ type: 'mur', salle: s, mur: w, cm: r2(cm), cles: [`${s}:${w}`], avec: murs.length > 1 ? null : (c.cote === 'a' ? { salle: m.salle, mur: m.murB } : { salle: m.piece, mur: m.murA }), mitoyen: !!m.mitoyen }));
+      } else {
+        const j = cur.communes[c.ci][c.cote].salle;
+        if (verrous.has(`dec:${j}`)) continue;
+        const dd = decalerPourCommune(sc, cl.communes[c.ci], j);
+        if (!dd) continue;
+        cout = dd.along * dd.along + dd.normal * dd.normal;
+        pas = [{ type: 'decalage', salle: j, along: dd.along, normal: dd.normal, cm: r2(Math.hypot(dd.along, dd.normal)), cles: [`dec:${j}`] }];
+      }
+      const gain = base - nb(evaluer(cl));
+      if (gain >= 1 && (!best || gain > best.gain || (gain === best.gain && cout < best.cout))) best = { gain, cout, cl, pas };
+    }
+    if (!best) break;
+    cur = best.cl;
+    etapes.push(...best.pas);
+  }
+  return { etat: cur, etapes, total: r2(etapes.reduce((s, e) => s + e.cm, 0)), avant, apres: nb(evaluer(cur)) };
 }
 
 /**

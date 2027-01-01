@@ -6,7 +6,7 @@ import { construireTout, dessiner } from './vue3d.js';
 import { nouvelleTremie, origineTremie, refTremie, estRefTremie, indexTremie, polygoneTremieEtage } from './tremie.js';
 import { nouvelEscalier, ajusterJonctions, texteEscalier, emprise, GIRON_DEFAUT, geometrieSeule, ajusterALaTremie, voleesLibres, valeursEscalier, geometrieEscalier, hauteurAFranchir } from './escalier.js';
 import { planTremieSVG, planDepartSVG, planEscalierSeulSVG } from './plantremie.js';
-import { salles, poses, etagesSalles, ecartCommune, ouverturesVoisines, miroirOuverture, niveauSol, corrigerAlerte, effetCorrection, decalerPourCommune, toutesAlertes, mitoyens, communesProbables, reajusterEtage, alignerSurDessous, raccorderHauteurs, TOLERANCE_REALIGNEMENT, nomSalle, ouvertureDe, rotationDeg, aligner, chevauchements, corriger, ouvertureLibres, entreeDepuis, texteDecalage, planEnsembleSVG } from './assemblage.js';
+import { salles, poses, etagesSalles, ecartCommune, ouverturesVoisines, miroirOuverture, niveauSol, corrigerAlerte, effetCorrection, decalerPourCommune, toutesAlertes, mitoyens, problemesCommunes, planGlobal, communesProbables, reajusterEtage, alignerSurDessous, raccorderHauteurs, TOLERANCE_REALIGNEMENT, nomSalle, ouvertureDe, rotationDeg, aligner, chevauchements, corriger, ouvertureLibres, entreeDepuis, texteDecalage, planEnsembleSVG } from './assemblage.js';
 import { porteFace, murEpaisseur, porteOuverture, boussole, ouvFace, seuilPassage, murFace, ouvertureHaut, murVide, murOuvertures, pictogramme } from './dessins.js';
 
 const CLE = 'speedyplan.v2';
@@ -1853,6 +1853,15 @@ function etapeVue3D() {
 
 // ---------- Plusieurs pièces ----------
 let alignFait = false, alignInfo = '', alignAlertes = [], alerteOuverte = null;
+// Historique des corrections validées (pour les annuler une à une) et correction globale de l'étage.
+const histCorr = [];
+const memoriser = () => { histCorr.push(JSON.stringify(etat)); if (histCorr.length > 10) histCorr.shift(); };
+let globalOuvert = false, verrousG = new Set(), cacheG = null;
+const planG = () => {
+  const cle = JSON.stringify(etat) + [...verrousG].join(',');
+  if (!cacheG || cacheG.cle !== cle) cacheG = { cle, res: planGlobal(etat, verrousG) };
+  return cacheG.res;
+};
 let ajoutPiece = false; // l'écran « Pièces » est en train de faire choisir l'ouverture
 let ouvChoisie = null; // "pièce:ouverture"
 let pieceChoisie = null; // pièce touchée sur le plan, à modifier
@@ -2248,9 +2257,29 @@ function etapePieces() {
         c ? `Correction proposée : décaler « ${esc(nomP(cibleFix))} » de ${texteDecalage(c, base)}.` : 'Aucun décalage simple ne règle le problème : vérifiez les longueurs, les angles ou la position de la porte entre ces pièces.'}</p>${
         c ? `<div class="lignes"><button type="button" data-fix="${cibleFix}:${c.along}:${c.normal}">Appliquer la correction</button></div>` : ''}</div>`;
     }).join('');
+    let carteGlobale = '';
+    if (toutesEp && sl.length > 1) {
+      const nbEcarts = toutesAlertes(sl).length + problemesCommunes(sl, ps, etat.communes).length;
+      if (nbEcarts || verrousG.size) {
+        if (!globalOuvert) carteGlobale = `<div class="carte" style="border-color:#4cc2ff"><button type="button" id="bGlobal" style="flex:none;white-space:normal">Proposer une correction globale de l'étage (${nbEcarts} écart${nbEcarts > 1 ? 's' : ''})</button></div>`;
+        else {
+          const g = planG();
+          const nomS = (j) => esc(nomP(j));
+          const lignes = g.etapes.map((e, k) => `<div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-top:1px solid #2a3a4a"><div style="flex:1" class="resume">${e.type === 'decalage' ? `« ${nomS(e.salle)} » décalée de ${fmt(e.cm)} cm` : `Mur ${e.mur + 1} de « ${nomS(e.salle)} » : ${fmt(e.cm)} cm${e.mitoyen ? ' (cloison)' : ''}`}</div><button type="button" class="sec" style="flex:none;width:auto;padding:6px 10px" data-verrou="${e.cles.join(';')}">Garder cette mesure</button></div>`).join('');
+          const gardes = [...verrousG].map((c) => { const [a, b] = c.split(':'); return a === 'dec' ? `décalage de « ${nomS(Number(b))} »` : `mur ${Number(b) + 1} de « ${nomS(Number(a))} »`; });
+          carteGlobale = `<div class="carte" style="border-color:#4cc2ff"><p class="resume centre"><b>Correction globale proposée</b></p>
+            <p class="aide centre">${g.apres ? `Règle ${g.avant - g.apres} écart${g.avant - g.apres > 1 ? 's' : ''} sur ${g.avant}` : `Règle les ${g.avant} écarts`}, en déplaçant au total ${fmt(g.total)} cm : la plus petite correction trouvée, les écarts étant partagés entre les murs quand c'est possible. Si une mesure est bonne, gardez-la : je cherche une autre solution.</p>
+            <div class="plan" style="margin:8px 0">${planEnsembleSVG(g.etat, {})}</div>
+            ${lignes ? `<div>${lignes}</div>` : '<p class="aide centre">Aucune correction ne règle ces écarts : vérifiez vos mesures.</p>'}
+            ${gardes.length ? `<p class="aide centre">Mesures gardées : ${gardes.join(', ')}. <button type="button" class="sec" id="bLibere" style="width:auto;padding:4px 10px">Tout libérer</button></p>` : ''}
+            <div class="lignes" style="margin-top:8px">${g.etapes.length ? '<button type="button" id="bGlobalOk">Appliquer la correction globale</button>' : ''}<button type="button" class="sec" id="bGlobalFin">Fermer</button></div></div>`;
+        }
+      }
+    }
+    const carteAnnuler = histCorr.length ? '<div class="lignes" style="margin-bottom:12px"><button type="button" id="bAnnulCorr" class="sec">Annuler la dernière correction</button></div>' : '';
     const nonPlacees = sl.filter((s, j) => !ps[j] && j < sl.length - 1).length;
     const nbNiveau = et.filter((x) => x === niveauVu).length;
-    zone.innerHTML = `${rapportRealign}${infoCommunes}${cartesCommunes(sl, ps)}${infoAlign}${alertesAlign}${alertes}
+    zone.innerHTML = `${rapportRealign}${carteAnnuler}${carteGlobale}${infoCommunes}${cartesCommunes(sl, ps)}${infoAlign}${alertesAlign}${alertes}
       <p class="resume centre">${sl.length} pièce${sl.length > 1 ? 's' : ''} mesurée${sl.length > 1 ? 's' : ''}${nonPlacees ? ' (certaines ne sont pas placées)' : ''}</p>
       ${carteSelection(sl)}
       ${toutesEp && nbNiveau > 1 && pieceChoisie == null ? '<div class="lignes" style="margin-bottom:12px"><button id="bRealign" type="button" class="sec">Réaligner les murs de l\'étage</button></div>' : ''}
@@ -2288,6 +2317,7 @@ function etapePieces() {
     zone.querySelectorAll('[data-alerte-fermer]').forEach((b) => b.addEventListener('click', () => { alerteOuverte = null; maj(); }));
     zone.querySelectorAll('[data-corr]').forEach((b) => b.addEventListener('click', () => {
       const [ia, c] = b.dataset.corr.split(':'), m = lesAlertes[Number(ia)];
+      if (m) memoriser();
       if (m && corrigerAlerte(sl, m.salle, m, c)) { alignFait = false; alignInfo = ''; alignAlertes = []; alerteOuverte = null; sauver(); }
       maj();
     }));
@@ -2299,6 +2329,7 @@ function etapePieces() {
     }));
     zone.querySelectorAll('[data-comm-dec]').forEach((b) => b.addEventListener('click', () => {
       const [i, cote] = b.dataset.commDec.split(':'), c = etat.communes[Number(i)];
+      if (c) memoriser();
       if (c && decalerPourCommune(sl, c, c[cote].salle)) { alignFait = false; alignInfo = ''; alignAlertes = []; communeOuverte = null; sauver(); }
       maj();
     }));
@@ -2329,10 +2360,33 @@ function etapePieces() {
     zone.querySelectorAll('[data-oi]').forEach((b) => b.addEventListener('click', () => { sousMenu = { o: surMurCourant()[Number(b.dataset.oi)] }; maj(); }));
     zone.querySelectorAll('[data-elem]').forEach((b) => b.addEventListener('click', () => modifierPiece(pieceChoisie, { type: 'entree' })));
     zone.querySelectorAll('[data-fix]').forEach((b) => b.addEventListener('click', () => {
+      memoriser();
       const [k, along, normal] = b.dataset.fix.split(':');
       salles(etat)[Number(k)].lien.decalage = { along: Number(along), normal: Number(normal) };
       sauver(); maj();
     }));
+    const bg = $('#bGlobal');
+    if (bg) bg.addEventListener('click', () => { globalOuvert = true; maj(); });
+    const bgf = $('#bGlobalFin');
+    if (bgf) bgf.addEventListener('click', () => { globalOuvert = false; maj(); });
+    const bl = $('#bLibere');
+    if (bl) bl.addEventListener('click', () => { verrousG = new Set(); maj(); });
+    zone.querySelectorAll('[data-verrou]').forEach((b) => b.addEventListener('click', () => { b.dataset.verrou.split(';').forEach((c) => verrousG.add(c)); maj(); }));
+    const bgo = $('#bGlobalOk');
+    if (bgo) bgo.addEventListener('click', () => {
+      memoriser();
+      etat = depuis(JSON.parse(JSON.stringify(planG().etat))) || etat;
+      verrousG = new Set(); globalOuvert = false; cacheG = null;
+      alignFait = true; alignInfo = ''; alignAlertes = []; alerteOuverte = null; communeOuverte = null;
+      sauver(); maj();
+    });
+    const bac = $('#bAnnulCorr');
+    if (bac) bac.addEventListener('click', () => {
+      const snap = histCorr.pop();
+      if (snap) { etat = depuis(JSON.parse(snap)) || etat; sauver(); }
+      alignFait = true; alignInfo = ''; alignAlertes = []; alerteOuverte = null; communeOuverte = null; cacheG = null;
+      maj();
+    });
     $('#bAjout').addEventListener('click', () => { ajoutPiece = true; ouvChoisie = null; maj(); });
   };
   $('#plan').addEventListener('click', (e) => {
