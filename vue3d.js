@@ -127,17 +127,21 @@ export function construire(etat) {
       const topA = H(xa + 0.001), topB = H(xb - 0.001);
       hmax = Math.max(hmax, topA, topB, H(xa), H(xb));
       const xm = (xa + xb) / 2;
-      const ov = mine.find((x) => xm >= x.s0 && xm <= x.s1);
+      const ovs = mine.filter((x) => xm >= x.s0 && xm <= x.s1).sort((a, b) => a.z0 - b.z0); // plusieurs ouvertures superposées sur le même tronçon (ex. une porte et, au-dessus, une fente)
       const quad = (z1a, z1b, z2a, z2b, avecCap) => {
         faces.push({ mur: i, kind: 'inner', pts: [I(xa, z1a), I(xb, z1b), I(xb, z2b), I(xa, z2a)] });
         faces.push({ mur: i, kind: 'outer', pts: [O(xa, z1a), O(xb, z1b), O(xb, z2b), O(xa, z2a)] });
         if (avecCap) faces.push({ mur: i, kind: 'cap', pts: [I(xa, z2a), I(xb, z2b), O(xb, z2b), O(xa, z2a)] });
       };
-      if (!ov) quad(0, 0, topA, topB, true);
+      if (!ovs.length) quad(0, 0, topA, topB, true);
       else {
-        if (ov.z0 > 0.5) quad(0, 0, Math.min(ov.z0, topA), Math.min(ov.z0, topB), false);
-        const zta = ov.topAt(xa + 0.001), ztb = ov.topAt(xb - 0.001);
-        if (Math.max(topA - zta, topB - ztb) > 0.5) quad(zta, ztb, Math.max(topA, zta), Math.max(topB, ztb), true);
+        let ca = 0, cb = 0; // bas du plein courant
+        for (const ov of ovs) {
+          const la = Math.min(ov.z0, topA), lb = Math.min(ov.z0, topB);
+          if (la - ca > 0.5 || lb - cb > 0.5) quad(ca, cb, Math.max(la, ca), Math.max(lb, cb), false);
+          ca = Math.max(ca, ov.topAt(xa + 0.001)); cb = Math.max(cb, ov.topAt(xb - 0.001));
+        }
+        if (Math.max(topA - ca, topB - cb) > 0.5) quad(ca, cb, Math.max(topA, ca), Math.max(topB, cb), true);
         // sinon l'ouverture monte jusqu'au dessus du mur : pas de linteau, pas de dessus ici
       }
     }
