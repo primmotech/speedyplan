@@ -205,6 +205,12 @@ export function construireTout(etat) {
     } else niveaux[j] = base + (Number(l.seuil) || 0);
     return niveaux[j];
   };
+  // Sol extérieur : plus bas que le sol de la pièce d'entrée de la hauteur du seuil ; absent s'il n'y a pas de seuil ou si une pièce descend plus bas (cave).
+  const hs = etat.seuil && Number(etat.seuil.hauteur) > 0 ? Number(etat.seuil.hauteur) : 0;
+  const racine = sl.findIndex((x, j) => x && !x.lien && ps[j] && modeles[j]);
+  const planSol = -hs;
+  sl.forEach((_, j) => niveau(j));
+  const solActif = hs > 0 && racine >= 0 && Math.min(...niveaux.filter((v, j) => v != null && ps[j] && modeles[j])) >= planSol;
   sl.forEach((s, j) => {
     if (!ps[j]) return;
     const dz = niveau(j);
@@ -234,6 +240,14 @@ export function construireTout(etat) {
       if (t0.sens !== 'sol') for (let i = 0; i < nE; i++) {
         const a = E[i], b = E[(i + 1) % nE];
         faces.push({ mur: i + dec, kind: 'outer', niv: et[j], pts: [T({ x: a.x, y: -a.y, z: -ep0 }), T({ x: b.x, y: -b.y, z: -ep0 }), T({ x: b.x, y: -b.y, z: 0 }), T({ x: a.x, y: -a.y, z: 0 })] });
+      }
+    }
+    // Murs de façade du rez-de-chaussée : prolongés vers le bas jusqu'au sol extérieur (soubassement sous le seuil).
+    if (solActif && et[j] === et[racine] && m.E && dz > planSol) {
+      const E = m.E, nE = E.length;
+      for (let i = 0; i < nE; i++) {
+        const a = E[i], b = E[(i + 1) % nE];
+        faces.push({ mur: i + dec, kind: 'outer', niv: et[j], pts: [T({ x: a.x, y: -a.y, z: planSol - dz }), T({ x: b.x, y: -b.y, z: planSol - dz }), T({ x: b.x, y: -b.y, z: 0 }), T({ x: a.x, y: -a.y, z: 0 })] });
       }
     }
     // Escaliers des trémies de cette pièce : marches (dessus) et contremarches.
@@ -268,10 +282,7 @@ export function construireTout(etat) {
   const paires = pairesCoplanaires(faces);
   // Sol extérieur : un rectangle plat sous toute la maison, plus bas que le sol de la pièce d'entrée de la hauteur du seuil (route, trottoir, terrain).
   const cotes = [];
-  const hs = etat.seuil && Number(etat.seuil.hauteur) > 0 ? Number(etat.seuil.hauteur) : 0;
-  const racine = sl.findIndex((x, j) => x && !x.lien && decs[j] != null);
-  const planSol = -hs;
-  if (hs > 0 && racine >= 0 && Math.min(...niveaux.filter((v) => v != null)) >= planSol) {
+  if (solActif) {
     const marge = 120, x0 = Math.min(...xs) - marge, x1 = Math.max(...xs) + marge, y0 = Math.min(...ys) - marge, y1 = Math.max(...ys) + marge;
     faces.push({ mur: -1, kind: 'sol', niv: 0, pts: [{ x: x0, y: y0, z: planSol }, { x: x1, y: y0, z: planSol }, { x: x1, y: y1, z: planSol }, { x: x0, y: y1, z: planSol }] });
     // Cote verticale devant l'ouverture d'entrée (mur 1 de la pièce d'entrée) : du sol extérieur au sol de la pièce.
