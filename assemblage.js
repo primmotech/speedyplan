@@ -688,9 +688,28 @@ export function ecartCommune(sl, ps, a, b) {
 const inv = (v) => (v === 'gauche' ? 'droite' : v === 'droite' ? 'gauche' : v === 'interieur' ? 'exterieur' : v === 'exterieur' ? 'interieur' : v);
 
 /** Une ouverture vue de l'autre côté du mur (même ouverture, mesurée depuis la pièce voisine). */
-export function miroirOuverture(o, mur, distanceCoinGauche) {
+/** Hauteur du sol de la pièce j par rapport à celle d'où part le premier lien (marches de passage cumulées, niveau d'origine 0). */
+export function niveauSol(sl, j, garde = 0) {
+  const l = sl[j] && sl[j].lien;
+  if (!l || garde > 50 || !sl[l.de] || estRefTremie(l.ouv)) return 0;
+  return niveauSol(sl, l.de, garde + 1) + (Number(l.seuil) || 0);
+}
+
+/** Même ouverture vue de la pièce voisine dont le sol est plus haut de dz : allège / hauteur comptées depuis son propre sol. */
+export function ajusterSol(o, dz) {
+  if (!dz || !(o.hauteur > 0)) return { allege: o.allege ?? null, hauteur: o.hauteur ?? null };
+  if (o.type === 'porte') return { allege: o.allege ?? null, hauteur: r2(o.hauteur + dz) };
+  if (o.type === 'ouverture' || (o.type === 'fenetre' && o.allege != null)) {
+    const al = (o.allege ?? 0) + dz;
+    return al >= 0 ? { allege: r2(al), hauteur: o.hauteur } : { allege: 0, hauteur: r2(Math.max(1, o.hauteur + al)) };
+  }
+  return { allege: o.allege ?? null, hauteur: o.hauteur };
+}
+
+export function miroirOuverture(o, mur, distanceCoinGauche, dz = 0) {
+  const aj = ajusterSol(o, dz);
   return {
-    mur, type: o.type, mode: o.mode ?? null, epaisseur: o.epaisseur ?? null, largeur: o.largeur, hauteur: o.hauteur ?? null, allege: o.allege ?? null,
+    mur, type: o.type, mode: o.mode ?? null, epaisseur: o.epaisseur ?? null, largeur: o.largeur, hauteur: aj.hauteur, allege: aj.allege,
     ...(o.hauteurConstante === false ? { hauteurConstante: false, points: (o.points || []).map((p) => ({ x: p.x, h: p.h })).reverse().map((p) => ({ x: r2((o.largeur || 0) - p.x), h: p.h })) } : {}),
     distanceCoinGauche, vitreHaut: !!o.vitreHaut, vitreBas: !!o.vitreBas, ouverture: inv(o.ouverture || 'interieur'), charniere: inv(o.charniere || 'gauche'), coulisse: inv(o.coulisse || 'gauche'),
   };

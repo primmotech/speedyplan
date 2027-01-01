@@ -6,7 +6,7 @@ import { construireTout, dessiner } from './vue3d.js';
 import { nouvelleTremie, origineTremie, refTremie, estRefTremie, indexTremie, polygoneTremieEtage } from './tremie.js';
 import { nouvelEscalier, ajusterJonctions, texteEscalier, emprise, GIRON_DEFAUT, geometrieSeule, ajusterALaTremie, voleesLibres, valeursEscalier, geometrieEscalier, hauteurAFranchir } from './escalier.js';
 import { planTremieSVG, planDepartSVG, planEscalierSeulSVG } from './plantremie.js';
-import { salles, poses, etagesSalles, ecartCommune, ouverturesVoisines, miroirOuverture, communesProbables, reajusterEtage, alignerSurDessous, raccorderHauteurs, TOLERANCE_REALIGNEMENT, nomSalle, ouvertureDe, rotationDeg, aligner, chevauchements, corriger, ouvertureLibres, entreeDepuis, texteDecalage, planEnsembleSVG } from './assemblage.js';
+import { salles, poses, etagesSalles, ecartCommune, ouverturesVoisines, miroirOuverture, niveauSol, communesProbables, reajusterEtage, alignerSurDessous, raccorderHauteurs, TOLERANCE_REALIGNEMENT, nomSalle, ouvertureDe, rotationDeg, aligner, chevauchements, corriger, ouvertureLibres, entreeDepuis, texteDecalage, planEnsembleSVG } from './assemblage.js';
 import { porteFace, murEpaisseur, porteOuverture, boussole, ouvFace, seuilPassage, murFace, ouvertureHaut, murVide, murOuvertures, pictogramme } from './dessins.js';
 
 const CLE = 'speedyplan.v2';
@@ -282,8 +282,30 @@ const ETAPES_ETAGE = () => [
   ETAPES_BASE.find((e) => e.t === 'Murs'),
 ];
 
+/** Modification d'un seul élément (depuis le plan des pièces ou la 3D) : le guide reste cloisonné aux écrans de cet élément. */
+let cloison = null; // { type, i?, o? }
+function filtrerCloison(P) {
+  if (!cloison) return P;
+  const c = cloison, idx = (t) => P.findIndex((e) => e.t === t);
+  let R;
+  if (c.type === 'mur') R = P.filter((e) => e.t === 'Murs');
+  else if (c.type === 'hauteur') R = P.filter((e) => e.t === `Mur ${c.i + 1} · hauteur`);
+  else if (c.type === 'tremies') { const a = idx('Trémies'), b = idx('Plan terminé'); R = a >= 0 ? P.slice(a, b > a ? b : P.length) : []; }
+  else if (c.type === 'entree') {
+    const T = new Set(['Type de l\'ouverture d\'entrée', 'Épaisseur du mur', 'Position de l\'ouverture d\'entrée', 'Largeur de l\'ouverture d\'entrée', 'Hauteur de l\'ouverture d\'entrée', 'Allège', 'Vitrage', 'Ouverture', 'Marche de passage', 'Départ depuis la trémie']);
+    R = P.filter((e) => T.has(e.t));
+  } else if (c.type === 'ouv') {
+    const liste = etat.ouvertures.filter((x) => x.mur === c.o.mur), j = liste.indexOf(c.o);
+    if (j < 0) return P;
+    const T = new Set(etapesOuverture(c.o, c.o.mur, j, liste.length).map((e) => e.t));
+    R = P.filter((e) => T.has(e.t));
+  } else return P;
+  return R.length ? R : P;
+}
+
 /** Liste des écrans : le parcours de base, puis les ouvertures de chaque mur une fois le contour fermé. */
-function parcours() {
+function parcours() { return filtrerCloison(parcoursComplet()); }
+function parcoursComplet() {
   let P = etat.lien ? (estRefTremie(etat.lien.ouv) ? ETAPES_ETAGE() : ETAPES_SUITE()).slice() : ETAPES_BASE.slice();
   if (!etat.lien) { // les écrans qui dépendent du type de l'ouverture d'entrée
     const ty = typeEntree();
@@ -291,8 +313,9 @@ function parcours() {
   }
   const n = etat.piece.murs.length;
   if (!etat.piece.ferme || n < 3) return P;
+  P.push({ t: 'Ouvertures', f: etapeNbOuvTableau });
+  if (etat.ouvertures.length || [...Array(n).keys()].some((i) => voisinesDuMur(i).length)) P.push({ t: 'Mesures des ouvertures', f: etapeListeOuv });
   for (let i = 0; i < n; i++) {
-    P.push({ t: `Mur ${i + 1} · ouvertures`, f: () => etapeNbOuv(i) });
     if ((etat.nbOuv[i] || 0) > 0) {
       const liste = etat.ouvertures.filter((o) => o.mur === i);
       liste.forEach((o, j) => P.push(...etapesOuverture(o, i, j, liste.length)));
@@ -343,7 +366,9 @@ function barre() {
   const b2 = $('#b2d');
   b2.hidden = en3d || bt.hidden || !P.some((e) => e.t === 'Pièces') || P[i].t === 'Pièces'; // en 3D, « Plan 2D » est déjà dans la vue : un seul bouton en haut (Fermer)
   $('#prec').disabled = i === 0;
-  $('#suiv').disabled = i === P.length - 1;
+  const fin = i === P.length - 1;
+  $('#suiv').disabled = fin && !cloison;
+  $('#suiv').textContent = fin && cloison ? 'Terminer ✓' : 'Suivant ›';
   document.documentElement.style.setProperty('--hh', `${$('header').offsetHeight}px`);
 }
 /** Sommaire : toucher le titre de l'étape pour sauter à un autre écran. */
@@ -380,7 +405,7 @@ function aller(i) {
   window.scrollTo(0, 0);
 }
 $('#prec').addEventListener('click', () => aller(etat.etape - 1));
-$('#suiv').addEventListener('click', () => aller(etat.etape + 1));
+$('#suiv').addEventListener('click', () => { if (cloison && etat.etape >= parcours().length - 1) { cloison = null; versEtape('Pièces'); } else aller(etat.etape + 1); });
 
 let en3d = false; // la vue 3D est ouverte par-dessus l'écran en cours (bouton 3D de l'en-tête)
 function ouvrir3d() {
@@ -904,19 +929,11 @@ function voisinesDuMur(i) {
   return ouverturesVoisines(sl, sl.length - 1, i, etat.communes);
 }
 
-function cartesVoisines(i) {
-  const v = voisinesDuMur(i);
-  if (!v.length) return '';
-  const sl = salles(etat);
-  return `<div class="carte"><p class="resume centre">Déjà mesurée${v.length > 1 ? 's' : ''} depuis une autre pièce, sur ce mur :</p>
-    <div class="lignes" style="flex-direction:column;gap:8px">${v.map((c, k) => `<button type="button" style="flex:none" data-reprendre="${k}">${LIBELLE[c.o.type] || 'Ouverture'} de « ${esc(nomSalle(sl[c.salle], c.salle))} » · ${fmt(c.o.largeur)} cm — c'est la même</button>`).join('')}</div></div>`;
-}
-
 function reprendreOuverture(i, k) {
   const c = voisinesDuMur(i)[k];
   if (!c) return;
   const sl = salles(etat), act = sl.length - 1;
-  const o = miroirOuverture(c.o, i, c.distanceCoinGauche);
+  const o = miroirOuverture(c.o, i, c.distanceCoinGauche, niveauSol(sl, c.salle) - niveauSol(sl, act));
   etat.ouvertures.push(o);
   etat.nbOuv[i] = (etat.nbOuv[i] || 0) + 1;
   etat.communes = (etat.communes || []).concat([{ a: { salle: act, ref: etat.ouvertures.length - 1 }, b: { salle: c.salle, ref: c.ref } }]);
@@ -924,32 +941,69 @@ function reprendreOuverture(i, k) {
   rendre();
 }
 
-function etapeNbOuv(i) {
-  if (etat.nbOuv[i] == null) { etat.nbOuv[i] = 0; sauver(); }
-  const premier = i === 0 && !(etat.lien && estRefTremie(etat.lien.ouv));
+/** Tableau : pour chaque mur, sa longueur et le nombre d'ouvertures. */
+function etapeNbOuvTableau() {
+  const n = etat.piece.murs.length;
+  const entree = !(etat.lien && estRefTremie(etat.lien.ouv));
+  for (let i = 0; i < n; i++) if (etat.nbOuv[i] == null) etat.nbOuv[i] = etat.ouvertures.filter((o) => o.mur === i).length;
+  const lignes = [...Array(n).keys()].map((i) => `<div class="ligne-ouv" style="display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid #2a3a4a">
+      <div style="flex:1"><b>Mur ${i + 1}</b><div class="aide" style="margin:0">${fmt(ctxMur(i, 'x').longueur)} cm${i === 0 && entree ? ' · entrée en plus' : ''}</div></div>
+      <div class="stepper" style="margin:0"><button type="button" data-d="-1" data-i="${i}" aria-label="Moins">−</button>
+      <input data-k="nbOuv.${i}" data-num inputmode="numeric" type="text" autocomplete="off" style="width:56px">
+      <button type="button" data-d="1" data-i="${i}" aria-label="Plus">+</button></div></div>`).join('');
   ecranMesure({
-    aide: premier
-      ? 'Mur 1 (en rouge sur le plan) : combien d\'ouvertures y a-t-il EN PLUS de l\'ouverture d\'entrée ? (autres portes, fenêtres, ouvertures sans porte ni fenêtre)'
-      : `Mur ${i + 1} (en rouge sur le plan) : combien d'ouvertures y a-t-il sur ce mur ? (portes, fenêtres, ouvertures sans porte ni fenêtre)`,
-    dessin: () => planSVG(etat, { murActif: i }),
-    corps: `${cartesVoisines(i)}<div class="stepper">
-      <button type="button" data-d="-1" aria-label="Moins">−</button>
-      <input data-k="nbOuv.${i}" data-num inputmode="numeric" type="text" autocomplete="off">
-      <button type="button" data-d="1" aria-label="Plus">+</button>
-    </div>`,
+    sansCadre: false,
+    aide: `Combien d'ouvertures y a-t-il sur chaque mur${entree ? ' (en plus de l\'ouverture d\'entrée)' : ''} ? Portes, fenêtres, ouvertures sans porte ni fenêtre.`,
+    dessin: () => planSVG(etat, {}),
+    corps: lignes,
     apres: () => {
-      const v = Math.max(0, Math.min(12, Math.round(etat.nbOuv[i] || 0)));
-      etat.nbOuv[i] = v;
-      ajusterOuvertures(i, v);
+      for (let i = 0; i < n; i++) {
+        const v = Math.max(0, Math.min(12, Math.round(etat.nbOuv[i] || 0)));
+        etat.nbOuv[i] = v;
+        ajusterOuvertures(i, v);
+      }
       sauver();
       barre();
     },
   });
-  app.querySelectorAll('[data-reprendre]').forEach((b) => b.addEventListener('click', () => reprendreOuverture(i, Number(b.dataset.reprendre))));
-  const champN = $('[data-k="nbOuv.' + i + '"]');
   app.querySelectorAll('[data-d]').forEach((b) => b.addEventListener('click', () => {
-    champN.value = String(Math.max(0, Math.min(12, (nombre(champN.value) || 0) + Number(b.dataset.d))));
-    champN.dispatchEvent(new Event('input'));
+    const i = b.dataset.i, c = $('[data-k="nbOuv.' + i + '"]');
+    c.value = String(Math.max(0, Math.min(12, (nombre(c.value) || 0) + Number(b.dataset.d))));
+    c.dispatchEvent(new Event('input'));
+  }));
+}
+
+/** Tableau des ouvertures déclarées (à mesurer), avec la reprise des ouvertures déjà mesurées depuis une pièce voisine. */
+function etapeListeOuv() {
+  const n = etat.piece.murs.length, sl = salles(etat);
+  const mesuree = (o) => o.type && o.largeur > 0 && o.hauteur > 0 && o.distanceCoinGauche != null;
+  const lignes = [];
+  for (let i = 0; i < n; i++) {
+    const liste = etat.ouvertures.filter((o) => o.mur === i);
+    liste.forEach((o, j) => {
+      const titre = etapesOuverture(o, i, j, liste.length)[0].t;
+      lignes.push(`<div style="display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid #2a3a4a">
+        <div style="flex:1"><b>Mur ${i + 1}</b> · ${o.type ? LIBELLE[o.type] : 'Ouverture'} ${j + 1}/${liste.length}
+        <div class="aide" style="margin:0">${mesuree(o) ? `${fmt(o.largeur)} × ${fmt(o.hauteur)} cm${o.allege > 0 ? ` · allège ${fmt(o.allege)}` : ''}` : 'à mesurer'}</div></div>
+        <button type="button" class="sec" style="flex:none;width:auto;padding:8px 14px" data-va="${esc(titre)}">${mesuree(o) ? 'Modifier' : 'Mesurer'}</button></div>`);
+    });
+  }
+  const voisines = [];
+  for (let i = 0; i < n; i++) voisinesDuMur(i).forEach((c, k) => voisines.push({ i, k, c }));
+  const act = sl.length - 1;
+  const cartes = voisines.length ? `<div class="carte"><p class="resume centre">Déjà mesurées depuis une pièce voisine :</p>
+    <div class="lignes" style="flex-direction:column;gap:8px">${voisines.map(({ i, k, c }) => {
+      const m = miroirOuverture(c.o, i, c.distanceCoinGauche, niveauSol(sl, c.salle) - niveauSol(sl, act));
+      const dif = m.allege !== (c.o.allege ?? null) || m.hauteur !== (c.o.hauteur ?? null);
+      return `<button type="button" style="flex:none;white-space:normal" data-reprendre="${i}:${k}">Mur ${i + 1} · ${LIBELLE[c.o.type] || 'Ouverture'} de « ${esc(nomSalle(sl[c.salle], c.salle))} » · ${fmt(c.o.largeur)} cm — c'est la même${dif ? ` (de ce côté : ${m.allege != null ? `allège ${fmt(m.allege)}, ` : ''}hauteur ${fmt(m.hauteur)} cm, à cause de la marche)` : ''}</button>`;
+    }).join('')}</div></div>` : '';
+  app.innerHTML = `<div class="plan" id="dessin">${planSVG(etat, {})}</div>
+    <p class="aide">Ouvertures de la pièce. Touchez « Mesurer » pour commencer par celle-ci, ou « Suivant » pour les mesurer dans l'ordre.${lignes.length ? '' : ' Aucune ouverture n\'est encore déclarée sur les murs.'}</p>
+    ${lignes.length ? `<div class="carte">${lignes.join('')}</div>` : ''}${cartes}`;
+  app.querySelectorAll('[data-va]').forEach((b) => b.addEventListener('click', () => versEtape(b.dataset.va)));
+  app.querySelectorAll('[data-reprendre]').forEach((b) => b.addEventListener('click', () => {
+    const [i, k] = b.dataset.reprendre.split(':').map(Number);
+    reprendreOuverture(i, k);
   }));
 }
 
@@ -1206,7 +1260,7 @@ function etapeEpaisseurMurPlan(i) {
 // ---------- Trémies ----------
 const SENS_TXT = { plafond: 'plafond', sol: 'sol' };
 const titreTremie = (k, t) => `Trémie ${k + 1} · ${t}`;
-const versEtape = (titre) => aller(Math.max(0, parcours().findIndex((e) => e.t === titre)));
+const versEtape = (titre) => { if (cloison && !parcours().some((e) => e.t === titre)) cloison = null; aller(Math.max(0, parcours().findIndex((e) => e.t === titre))); };
 
 /** Y a-t-il une trémie dans le plafond (escalier vers l'étage) ou dans le sol (escalier vers la cave) ? */
 function etapeTremies() {
@@ -1819,7 +1873,7 @@ const nomP = (j) => nomSalle(salles(etat)[j], j);
 /** Rend la pièce k modifiable : elle devient la pièce en cours (les autres sont rangées, les liens suivent). */
 /** Écran (indice dans le parcours) où modifier l'élément choisi : le mur, une ouverture, la porte d'entrée… */
 function indexEtape(cible) {
-  const P = parcours();
+  const P = parcoursComplet();
   const trouve = (t) => Math.max(0, P.findIndex((e) => e.t === t));
   if (!cible) return 0;
   if (cible.type === 'mur') return trouve('Murs');
@@ -1851,7 +1905,7 @@ function modifierPiece(k, cible = null) {
     etat.pieces = rangees.slice(0, -1).map((p) => extraire(p));
     remplir(etat, cible);
   }
-  ajoutPiece = false; ouvChoisie = null; pieceChoisie = null; murChoisi = null; sousMenu = null;
+  ajoutPiece = false; ouvChoisie = null; pieceChoisie = null; murChoisi = null; sousMenu = null; cloison = null;
   soloEp = cible && cible.type === 'epaisseur' ? cible.i : null;
   if (cible && cible.type === 'nouvelleOuv') {
     const o = nouvelleOuv(cible.i);
@@ -1859,7 +1913,9 @@ function modifierPiece(k, cible = null) {
     etat.nbOuv[cible.i] = (etat.nbOuv[cible.i] || 0) + 1;
     cible = { type: 'ouv', o };
   }
-  etat.etape = indexEtape(cible);
+  { const P = parcoursComplet(), t = P[indexEtape(cible)].t;
+    cloison = cible && ['mur', 'hauteur', 'tremies', 'entree', 'ouv'].includes(cible.type) ? cible : null;
+    etat.etape = Math.max(0, parcours().findIndex((e) => e.t === t)); }
   sauver();
   rendre();
 }
@@ -1875,6 +1931,7 @@ function piecesDependantes(k) {
 }
 
 function supprimerPiece(k) {
+  cloison = null;
   const sl = salles(etat), n = sl.length;
   const sup = new Set(piecesDependantes(k));
   const restent = [...sl.keys()].filter((j) => !sup.has(j));
@@ -1900,6 +1957,7 @@ function supprimerPiece(k) {
 }
 
 function annulerPiece() {
+  cloison = null;
   if (!etat.pieces.length) return;
   const prec = etat.pieces.pop();
   etat.communes = (etat.communes || []).filter((c) => c.a.salle <= etat.pieces.length && c.b.salle <= etat.pieces.length);
@@ -1911,6 +1969,7 @@ function annulerPiece() {
 }
 
 function demarrerPiece(salle, ref) {
+  cloison = null;
   const X = salles(etat)[salle];
   const parTremie = estRefTremie(ref);
   const ov = parTremie ? null : ouvertureDe(X, ref);

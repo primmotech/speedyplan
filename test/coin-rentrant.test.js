@@ -37,3 +37,12 @@ test('à l\'encodage d\'un mur, l\'ouverture déjà mesurée depuis la pièce vo
   const v4 = ouverturesVoisines(sl, 2, 4, []);
   assert.equal(v4.length, 1);
 });
+
+test('ouverture vue de l\'autre côté d\'une marche : allège et hauteur comptées depuis son propre sol', async () => {
+  const { ajusterSol } = await import('../assemblage.js');
+  // fenêtre à 15 cm du sol côté terrasse ; le sol de la chambre est 15 cm plus haut (dz = −15 vu de la chambre)
+  assert.deepEqual(ajusterSol({ type: 'fenetre', allege: 15, hauteur: 210 }, -15), { allege: 0, hauteur: 210 });
+  assert.deepEqual(ajusterSol({ type: 'fenetre', allege: 10, hauteur: 210 }, -15), { allege: 0, hauteur: 205 });
+  assert.deepEqual(ajusterSol({ type: 'porte', allege: null, hauteur: 205 }, -15), { allege: null, hauteur: 190 });
+  assert.deepEqual(ajusterSol({ type: 'fenetre', allege: 90, hauteur: 100 }, 20), { allege: 110, hauteur: 100 });
+});
