@@ -295,7 +295,7 @@ function filtrerCloison(P) {
   const c = cloison, idx = (t) => P.findIndex((e) => e.t === t);
   let R;
   if (c.type === 'mur') R = P.filter((e) => e.t === 'Murs');
-  else if (c.type === 'marches') R = P.filter((e) => /^Marches/.test(e.t));
+  else if (c.type === 'marches') R = P.filter((e) => /^Marches/.test(e.t) && !/ · mur$/.test(e.t)); // le mur est déjà choisi (menu du mur) : pas de second choix
   else if (c.type === 'hauteur') R = P.filter((e) => e.t === `Mur ${c.i + 1} · hauteur`);
   else if (c.type === 'tremies') { const a = idx('Trémies'), b = idx('Plan terminé'); R = a >= 0 ? P.slice(a, b > a ? b : P.length) : []; }
   else if (c.type === 'entree') {
@@ -1097,9 +1097,9 @@ function etapeListeMarches() {
     etat.marches = etat.marches || [];
     etat.marches.push({ mur: vue != null ? vue : 0, nombre: 2, distanceCoinGauche: null, longueur: null, profondeur: null });
     sauver();
-    versEtape(`Marches ${etat.marches.length} · mur`);
+    versEtape(`Marches ${etat.marches.length} · ${vue != null ? 'nombre' : 'mur'}`);
   });
-  app.querySelectorAll('[data-mm]').forEach((b) => b.addEventListener('click', () => versEtape(`Marches ${Number(b.dataset.mm) + 1} · mur`)));
+  app.querySelectorAll('[data-mm]').forEach((b) => b.addEventListener('click', () => versEtape(`Marches ${Number(b.dataset.mm) + 1} · ${vue != null ? 'nombre' : 'mur'}`)));
   app.querySelectorAll('[data-ms]').forEach((b) => b.addEventListener('click', async () => {
     if (!(await confirmer('Supprimer ces marches ?', 'Oui, supprimer'))) return;
     etat.marches.splice(Number(b.dataset.ms), 1);
