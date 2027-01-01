@@ -191,6 +191,7 @@ export function construireTout(etat) {
   let hmax = 0;
   // Niveau du sol de chaque pièce : celui de la pièce d'origine + la marche de passage (montante +, descendante −).
   const niveaux = new Array(sl.length).fill(null);
+  const decs = new Array(sl.length).fill(null); // indice du premier mur de chaque pièce dans `sortant`
   const modeles = sl.map((s) => (s && s.piece && s.piece.ferme ? construire(vue(etat, s)) : null));
   const niveau = (j, garde = 0) => {
     if (niveaux[j] != null) return niveaux[j];
@@ -210,6 +211,7 @@ export function construireTout(etat) {
     const m = modeles[j];
     if (!m) return;
     const dec = sortant.length;
+    decs[j] = dec;
     const pose = ps[j];
     const T = (p) => { const g = appliquer(pose, { x: p.x, y: -p.y }); return { x: g.x, y: -g.y, z: p.z + dz }; };
     // Trous du plancher : trémies de sol de la pièce, et trémie de plafond du dessous (pièce d'étage).
@@ -264,7 +266,23 @@ export function construireTout(etat) {
   const demi = (zmax - zmin) / 2;
   const rayon = Math.max(...pts.map((p) => Math.hypot(p.x - cx, p.y - cy)), demi);
   const paires = pairesCoplanaires(faces);
-  return { faces, paires, niveaux: [...new Set(et.filter((x) => x != null))].sort((a, b) => a - b), sortant, centre: { x: cx, y: cy, z: (zmin + zmax) / 2 }, rayon: Math.hypot(rayon, demi), hmax };
+  // Sol extérieur : un rectangle plat sous toute la maison, plus bas que le sol de la pièce d'entrée de la hauteur du seuil (route, trottoir, terrain).
+  const cotes = [];
+  const hs = etat.seuil && Number(etat.seuil.hauteur) > 0 ? Number(etat.seuil.hauteur) : 0;
+  const racine = sl.findIndex((x, j) => x && !x.lien && decs[j] != null);
+  const planSol = -hs;
+  if (hs > 0 && racine >= 0 && Math.min(...niveaux.filter((v) => v != null)) >= planSol) {
+    const marge = 120, x0 = Math.min(...xs) - marge, x1 = Math.max(...xs) + marge, y0 = Math.min(...ys) - marge, y1 = Math.max(...ys) + marge;
+    faces.push({ mur: -1, kind: 'sol', niv: 0, pts: [{ x: x0, y: y0, z: planSol }, { x: x1, y: y0, z: planSol }, { x: x1, y: y1, z: planSol }, { x: x0, y: y1, z: planSol }] });
+    // Cote verticale devant l'ouverture d'entrée (mur 1 de la pièce d'entrée) : du sol extérieur au sol de la pièce.
+    const fm = faces.find((f) => f.mur === decs[racine] && f.kind === 'outer');
+    const o = sortant[decs[racine]];
+    if (fm && o) {
+      const a = fm.pts[0], b = fm.pts[1], mx = (a.x + b.x) / 2 + o.x * 45, my = (a.y + b.y) / 2 + o.y * 45;
+      cotes.push({ a: { x: mx, y: my, z: planSol }, b: { x: mx, y: my, z: 0 }, texte: `${Number.isInteger(hs) ? hs : hs.toFixed(1).replace('.', ',')} cm` });
+    }
+  }
+  return { faces, paires, cotes, niveaux: [...new Set(et.filter((x) => x != null))].sort((a, b) => a - b), sortant, centre: { x: cx, y: cy, z: (zmin + zmax) / 2 }, rayon: Math.hypot(rayon, demi), hmax };
 }
 
 /** Faces verticales de murs différents quasi confondues (murs de pièces voisines collés) : leur ordre de dessin ne doit pas dépendre de la profondeur moyenne. */
@@ -292,7 +310,7 @@ function pairesCoplanaires(faces) {
   return res;
 }
 
-const COULEURS = { inner: [58, 82, 105], outer: [86, 118, 148], cap: [150, 180, 205], reveal: [105, 134, 160], floor: [34, 50, 64], stair: [214, 170, 90], stairR: [150, 115, 60] };
+const COULEURS = { sol: [52, 66, 52], inner: [58, 82, 105], outer: [86, 118, 148], cap: [150, 180, 205], reveal: [105, 134, 160], floor: [34, 50, 64], stair: [214, 170, 90], stairR: [150, 115, 60] };
 const LUMIERE = (() => { const v = [-0.35, -0.5, 0.8], l = Math.hypot(...v); return v.map((x) => x / l); })();
 
 function normale(pts) {
@@ -304,6 +322,15 @@ function normale(pts) {
 }
 
 /** Projette (orthographique) : azimut az, élévation el (rad). Renvoie les faces à tracer, de l'arrière vers l'avant. */
+/** Position à l'écran (et profondeur) d'un point 3D, comme dans projeter. */
+export function pointEcran(m, w, h, cam, p) {
+  const ca = Math.cos(cam.az), sa = Math.sin(cam.az), ce = Math.cos(cam.el), se = Math.sin(cam.el);
+  const echelle = (Math.min(w, h) / (2 * m.rayon * 1.15)) * cam.zoom;
+  const x = p.x - m.centre.x, y = p.y - m.centre.y, z = p.z - m.centre.z;
+  const x1 = x * ca - y * sa, y1 = x * sa + y * ca;
+  return { X: w / 2 + x1 * echelle, Y: h / 2 - (y1 * se + z * ce) * echelle, d: y1 * ce - z * se };
+}
+
 export function projeter(m, w, h, cam, devant = false) {
   const ca = Math.cos(cam.az), sa = Math.sin(cam.az), ce = Math.cos(cam.el), se = Math.sin(cam.el);
   const echelle = (Math.min(w, h) / (2 * m.rayon * 1.15)) * cam.zoom;
@@ -436,7 +463,7 @@ export function dessiner(ctx, w, h, m, cam, devant = false) {
     remplir([P, ...T], pl, couleur(f.fill), true);
   }
   for (const { f, P, T } of prep) { // arêtes des faces opaques (pas des sols)
-    if (f.kind === 'glass' || f.kind === 'door' || f.kind === 'floor') continue;
+    if (f.kind === 'glass' || f.kind === 'door' || f.kind === 'floor' || f.kind === 'sol') continue;
     const pl = plan(P);
     if (!pl) continue;
     for (const A of [P, ...T]) for (let i = 0; i < A.length; i++) trait(A[i], A[(i + 1) % A.length], pl, BORD);
@@ -447,6 +474,25 @@ export function dessiner(ctx, w, h, m, cam, devant = false) {
     if (!pl) continue;
     remplir([P, ...T], pl, couleur(f.fill), false);
   }
+  const etiquettes = [];
+  for (const c of m.cotes || []) { // cotes : traits jaunes testés en profondeur, libellé si le milieu est visible
+    const A = pointEcran(m, w, h, cam, c.a), B = pointEcran(m, w, h, cam, c.b);
+    const n = Math.ceil(Math.hypot(B.X - A.X, B.Y - A.Y) * k) + 1;
+    let vus = 0;
+    for (let i = 0; i <= n; i++) {
+      const X = (A.X + ((B.X - A.X) * i) / n) * k, Y = (A.Y + ((B.Y - A.Y) * i) / n) * k, d = A.d + ((B.d - A.d) * i) / n;
+      const cx = Math.floor(X), cy = Math.floor(Y);
+      if (cx < 1 || cy < 1 || cx >= W - 1 || cy >= H - 1 || d - 2 > prof[cy * W + cx]) continue;
+      if (i === Math.round(n / 2)) vus++;
+      for (let dy = -1; dy <= 0; dy++) for (let dx = -1; dx <= 0; dx++) { const q = ((cy + dy) * W + cx + dx) * 4; px[q] = 240; px[q + 1] = 180; px[q + 2] = 41; px[q + 3] = 255; }
+    }
+    if (vus) etiquettes.push({ X: (A.X + B.X) / 2, Y: (A.Y + B.Y) / 2, texte: c.texte });
+  }
   tc.putImageData(img, 0, 0);
   ctx.drawImage(tampon, 0, 0, w, h);
+  ctx.font = '600 12px system-ui, sans-serif'; ctx.textBaseline = 'middle';
+  for (const e of etiquettes) {
+    ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(15,20,25,0.9)'; ctx.strokeText(e.texte, e.X + 6, e.Y);
+    ctx.fillStyle = '#f0b429'; ctx.fillText(e.texte, e.X + 6, e.Y);
+  }
 }
