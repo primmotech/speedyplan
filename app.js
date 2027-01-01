@@ -1897,7 +1897,7 @@ function indexEtape(cible) {
   if (cible.type === 'tremies') return trouve('Trémies');
   if (cible.type === 'hauteur') return trouve(`Mur ${cible.i + 1} · hauteur`);
   if (cible.type === 'epaisseur') return trouve(`Mur ${cible.i + 1} · épaisseur`);
-  if (cible.type === 'entree') return trouve(etat.lien && estRefTremie(etat.lien.ouv) ? 'Départ depuis la trémie' : 'Position de l\'ouverture d\'entrée');
+  if (cible.type === 'entree') return trouve(etat.lien ? (estRefTremie(etat.lien.ouv) ? 'Départ depuis la trémie' : 'Position de l\'ouverture d\'entrée') : 'Type de l\'ouverture d\'entrée'); // pièce de départ : on peut changer le type (porte, fenêtre, ouverture libre)
   const o = cible.o;
   const liste = etat.ouvertures.filter((x) => x.mur === o.mur);
   return trouve(`Mur ${o.mur + 1} · ${o.type ? LIBELLE[o.type] : 'Ouverture'} ${liste.indexOf(o) + 1}/${liste.length} · type`);
