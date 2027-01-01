@@ -492,7 +492,7 @@ export function dessiner(ctx, w, h, m, cam, devant = false) {
     if (!pl) continue;
     remplir([P, ...T], pl, couleur(f.fill), true);
   }
-  for (const { f, P, T } of prep) { // arêtes des faces opaques (pas des sols)
+  if (false) for (const { f, P, T } of prep) { // arêtes des faces opaques : supprimées à la demande
     if (f.kind === 'glass' || f.kind === 'floor' || f.kind === 'sol') continue;
     const pl = plan(P);
     if (!pl) continue;
