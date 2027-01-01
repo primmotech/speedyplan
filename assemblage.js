@@ -376,18 +376,46 @@ export function deplacerMur(room, w, delta) {
 export function corrigerAlerte(sl, j, m, cote, essai = false) {
   const ps = poses(sl);
   if (!ps[j] || !ps[m.piece]) return false;
-  const nB = murGlobal(sl[j], ps[j], m.murB, 'int').n, dB = m.v.x * nB.x + m.v.y * nB.y;
+  const nB = murGlobal(sl[j], ps[j], m.murB, 'int').n, dB = m.mitoyen ? m.d : m.v.x * nB.x + m.v.y * nB.y, dA = m.d;
   const faire = (salle, mur, delta) => deplacerMur(essai ? structuredClone(salle) : salle, mur, delta);
   if (cote === 'b') return faire(sl[j], m.murB, dB);
-  if (cote === 'a') return faire(sl[m.piece], m.murA, m.d);
+  if (cote === 'a') return faire(sl[m.piece], m.murA, dA);
   // 'c' : on se retrouve à mi-chemin, chaque mur se déplace de la moitié de l'écart
-  if (!faire(sl[m.piece], m.murA, m.d / 2) || !faire(sl[j], m.murB, dB / 2)) return false;
+  if (!faire(sl[m.piece], m.murA, dA / 2) || !faire(sl[j], m.murB, dB / 2)) return false;
   return true;
 }
 
-/** Tous les murs presque alignés (écart au-delà de la tolérance) de l'étage : [{ piece, murA, salle, murB, d }]. */
+/**
+ * Murs mitoyens : deux murs de pièces voisines qui se font face et qui devraient former une seule cloison (l'intervalle entre les deux pièces
+ * devrait valoir l'épaisseur du mur). Écart entre 1,5 et 12 cm : { piece, murA, salle, murB, d (= à déplacer, + vers l'autre pièce), g, ideal, mitoyen }.
+ */
+export function mitoyens(sl, ps = poses(sl), tol = TOLERANCE_ALIGNEMENT) {
+  const et = etagesSalles(sl), res = [];
+  for (let j = 1; j < sl.length; j++) for (let i = 0; i < j; i++) {
+    const X = sl[i], Y = sl[j];
+    if (!ps[i] || !ps[j] || et[i] !== et[j] || !X.piece.ferme || !Y.piece.ferme) continue;
+    for (let wi = 0; wi < X.piece.murs.length; wi++) for (let wj = 0; wj < Y.piece.murs.length; wj++) {
+      const eA = epMur(X, wi), eB = epMur(Y, wj);
+      if (!(eA > 0 && eB > 0)) continue;
+      const A = murGlobal(X, ps[i], wi, 'int'), B = murGlobal(Y, ps[j], wj, 'int');
+      if (A.u.x * B.u.x + A.u.y * B.u.y > -0.999) continue;
+      const mid = { x: (B.p.x + B.q.x) / 2, y: (B.p.y + B.q.y) / 2 };
+      const g = (mid.x - A.p.x) * A.n.x + (mid.y - A.p.y) * A.n.y;
+      if (g < -0.05 || g > eA + eB) continue;
+      const pb = [B.p, B.q].map((t) => (t.x - A.p.x) * A.u.x + (t.y - A.p.y) * A.u.y).sort((x, y) => x - y);
+      if (Math.min(A.len, pb[1]) - Math.max(0, pb[0]) < 20) continue;
+      const ideal = Math.max(eA, eB), delta = g - ideal;
+      if (Math.abs(delta) <= tol || Math.abs(delta) > 12) continue;
+      res.push({ piece: i, murA: wi, salle: j, murB: wj, d: r2(delta), g: r2(g), ideal, mitoyen: true });
+    }
+  }
+  return res;
+}
+
+/** Tous les murs presque alignés (écart au-delà de la tolérance) de l'étage, et les murs mitoyens mal placés : [{ piece, murA, salle, murB, d }]. */
 export function toutesAlertes(sl) {
   const ps = poses(sl), res = [];
+  res.push(...mitoyens(sl, ps));
   sl.forEach((_, j) => { for (const m of alignements(sl, ps, j, { faces: ['ext', 'int'] }).alertes) res.push({ piece: m.piece, murA: m.murA, salle: j, murB: m.murB, d: m.d }); });
   return res;
 }

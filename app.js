@@ -6,7 +6,7 @@ import { construireTout, dessiner } from './vue3d.js';
 import { nouvelleTremie, origineTremie, refTremie, estRefTremie, indexTremie, polygoneTremieEtage } from './tremie.js';
 import { nouvelEscalier, ajusterJonctions, texteEscalier, emprise, GIRON_DEFAUT, geometrieSeule, ajusterALaTremie, voleesLibres, valeursEscalier, geometrieEscalier, hauteurAFranchir } from './escalier.js';
 import { planTremieSVG, planDepartSVG, planEscalierSeulSVG } from './plantremie.js';
-import { salles, poses, etagesSalles, ecartCommune, ouverturesVoisines, miroirOuverture, niveauSol, corrigerAlerte, effetCorrection, decalerPourCommune, toutesAlertes, communesProbables, reajusterEtage, alignerSurDessous, raccorderHauteurs, TOLERANCE_REALIGNEMENT, nomSalle, ouvertureDe, rotationDeg, aligner, chevauchements, corriger, ouvertureLibres, entreeDepuis, texteDecalage, planEnsembleSVG } from './assemblage.js';
+import { salles, poses, etagesSalles, ecartCommune, ouverturesVoisines, miroirOuverture, niveauSol, corrigerAlerte, effetCorrection, decalerPourCommune, toutesAlertes, mitoyens, communesProbables, reajusterEtage, alignerSurDessous, raccorderHauteurs, TOLERANCE_REALIGNEMENT, nomSalle, ouvertureDe, rotationDeg, aligner, chevauchements, corriger, ouvertureLibres, entreeDepuis, texteDecalage, planEnsembleSVG } from './assemblage.js';
 import { porteFace, murEpaisseur, porteOuverture, boussole, ouvFace, seuilPassage, murFace, ouvertureHaut, murVide, murOuvertures, pictogramme } from './dessins.js';
 
 const CLE = 'speedyplan.v2';
@@ -2208,15 +2208,17 @@ function etapePieces() {
       alignInfo = infoAlign;
     }
     infoAlign = alignInfo;
-    const alertesAlign = alignAlertes.map((m, ia) => {
-      const last = sl.length - 1, nA = esc(nomP(m.piece)), nB = esc(nomP(last));
+    const lesAlertes = [...alignAlertes.map((m) => ({ ...m, salle: sl.length - 1 })), ...(toutesEp ? mitoyens(sl) : [])];
+    const alertesAlign = lesAlertes.map((m, ia) => {
+      const last = m.salle, nA = esc(nomP(m.piece)), nB = esc(nomP(last));
       const resume = `mur ${m.murA + 1} de « ${nA} » et mur ${m.murB + 1} de « ${nB} »`;
+      const titre = m.mitoyen ? 'Murs mitoyens' : 'Murs presque alignés';
       if (alerteOuverte !== ia) {
-        return `<div class="carte" style="border-color:#ff6b6b"><button type="button" class="sec" data-alerte="${ia}" style="flex:none;text-align:left;white-space:normal">⚠ Murs presque alignés, décalés de ${fmt(Math.abs(m.d))} cm : ${resume}. Touchez pour corriger.</button></div>`;
+        return `<div class="carte" style="border-color:#ff6b6b"><button type="button" class="sec" data-alerte="${ia}" style="flex:none;text-align:left;white-space:normal">⚠ ${m.mitoyen ? `Murs mitoyens : ${fmt(m.g)} cm entre les deux pièces pour un mur de ${fmt(m.ideal)} cm` : `Murs presque alignés, décalés de ${fmt(Math.abs(m.d))} cm`} : ${resume}. Touchez pour corriger.</button></div>`;
       }
       const zm = { a: { salle: m.piece, mur: m.murA }, b: { salle: last, mur: m.murB } };
       const effets = {};
-      for (const c of ['a', 'b', 'c']) { const cl = structuredClone(etat), sc = salles(cl); effets[c] = { ...effetCorrection(salles(etat), sc, sc.length - 1, m, c), cl }; }
+      for (const c of ['a', 'b', 'c']) { const cl = structuredClone(etat), sc = salles(cl); effets[c] = { ...effetCorrection(salles(etat), sc, last, m, c), cl }; }
       const meilleur = ['b', 'a', 'c'].filter((c) => effets[c].ok).sort((p, q) => effets[p].nouvelles.length - effets[q].nouvelles.length)[0];
       const option = (c, t) => {
         const ef = effets[c];
@@ -2229,10 +2231,10 @@ function etapePieces() {
         return `<div class="carte"><p class="resume centre"><b>${t}${c === meilleur ? ' · recommandé' : ''}</b></p>${verdict}<div class="plan" style="margin:8px 0">${planEnsembleSVG(ef.cl, { zoomMurs: zm })}</div>
         <button type="button" data-corr="${ia}:${c}">Valider cette correction</button></div>`;
       };
-      return `<div class="carte" style="border-color:#ff6b6b"><p class="resume centre"><b>Murs presque alignés : ${resume}</b></p>
+      return `<div class="carte" style="border-color:#ff6b6b"><p class="resume centre"><b>${titre} : ${resume}</b></p>
         <div class="plan" style="margin:8px 0">${planEnsembleSVG(etat, { zoomMurs: zm })}</div>
         <p class="aide centre"><span style="color:#ff6b6b">■</span> ${nA} · <span style="color:#f0b429">■</span> ${nB} · vues de dessus, écart de ${fmt(Math.abs(m.d))} cm</p>
-        <p class="aide centre">Vérifiez d'abord vos mesures. Sinon, choisissez le mur à déplacer : la dimension intérieure de cette pièce change de ${fmt(Math.abs(m.d))} cm. Aperçu du résultat :</p>
+        <p class="aide centre">${m.mitoyen ? `Ces deux murs devraient former une seule cloison de ${fmt(m.ideal)} cm : l'intervalle entre les deux pièces est de ${fmt(m.g)} cm. ` : ''}Vérifiez d'abord vos mesures. Sinon, choisissez le mur à déplacer : la dimension intérieure de cette pièce change de ${fmt(Math.abs(m.d))} cm. Aperçu du résultat :</p>
         ${option('c', `Centrer : chaque mur se déplace de ${fmt(Math.abs(m.d) / 2)} cm`)}${option('b', `Déplacer le mur ${m.murB + 1} de « ${nB} »`)}${option('a', `Déplacer le mur ${m.murA + 1} de « ${nA} »`)}
         <div class="lignes"><button type="button" class="sec" data-alerte-fermer>Fermer</button></div></div>`;
     }).join('');
@@ -2285,8 +2287,8 @@ function etapePieces() {
     zone.querySelectorAll('[data-alerte]').forEach((b) => b.addEventListener('click', () => { alerteOuverte = Number(b.dataset.alerte); maj(); }));
     zone.querySelectorAll('[data-alerte-fermer]').forEach((b) => b.addEventListener('click', () => { alerteOuverte = null; maj(); }));
     zone.querySelectorAll('[data-corr]').forEach((b) => b.addEventListener('click', () => {
-      const [ia, c] = b.dataset.corr.split(':'), m = alignAlertes[Number(ia)];
-      if (m && corrigerAlerte(sl, sl.length - 1, m, c)) { alignFait = false; alignInfo = ''; alignAlertes = []; alerteOuverte = null; sauver(); }
+      const [ia, c] = b.dataset.corr.split(':'), m = lesAlertes[Number(ia)];
+      if (m && corrigerAlerte(sl, m.salle, m, c)) { alignFait = false; alignInfo = ''; alignAlertes = []; alerteOuverte = null; sauver(); }
       maj();
     }));
     zone.querySelectorAll('[data-commune]').forEach((b) => b.addEventListener('click', () => { communeOuverte = Number(b.dataset.commune); maj(); }));
