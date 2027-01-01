@@ -404,6 +404,29 @@ export function effetCorrection(sl, slCopie, j, m, cote) {
 }
 
 /**
+ * Décale la pièce j (décalage de son lien) pour que l'ouverture commune c coïncide : résolution linéaire à partir de l'effet d'un décalage de 1 cm
+ * le long du mur puis dans l'épaisseur. Renvoie { along, normal } appliqué, ou null si impossible. Modifie sl.
+ */
+export function decalerPourCommune(sl, c, j) {
+  const S = sl[j];
+  if (!S || !S.lien || estRefTremie(S.lien.ouv)) return null;
+  const dec = S.lien.decalage || (S.lien.decalage = { along: 0, normal: 0 });
+  const f = () => { const e = ecartCommune(sl, poses(sl), c.a, c.b); return e ? [e.along, e.normal] : null; };
+  const e0 = f();
+  if (!e0) return null;
+  dec.along += 1; const e1 = f(); dec.along -= 1;
+  dec.normal += 1; const e2 = f(); dec.normal -= 1;
+  if (!e1 || !e2) return null;
+  const J = [[e1[0] - e0[0], e2[0] - e0[0]], [e1[1] - e0[1], e2[1] - e0[1]]];
+  const det = J[0][0] * J[1][1] - J[0][1] * J[1][0];
+  if (Math.abs(det) < 1e-6) return null;
+  const da = (-e0[0] * J[1][1] + e0[1] * J[0][1]) / det, dn = (-e0[1] * J[0][0] + e0[0] * J[1][0]) / det;
+  if (!(Math.hypot(da, dn) < 100)) return null;
+  dec.along = r2(dec.along + da); dec.normal = r2(dec.normal + dn);
+  return { along: r2(da), normal: r2(dn) };
+}
+
+/**
  * Réaligne tout un étage. 1) on déplace les pièces pour que les façades prolongées coïncident ;
  * 2) on déplace ensuite les murs intérieurs (en changeant les distances intérieures des pièces) pour que ceux qui se prolongent coïncident.
  * Tous les écarts de moins de tol cm. Modifie sl (les liens et les murs des pièces). Renvoie un rapport.

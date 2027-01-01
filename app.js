@@ -6,7 +6,7 @@ import { construireTout, dessiner } from './vue3d.js';
 import { nouvelleTremie, origineTremie, refTremie, estRefTremie, indexTremie, polygoneTremieEtage } from './tremie.js';
 import { nouvelEscalier, ajusterJonctions, texteEscalier, emprise, GIRON_DEFAUT, geometrieSeule, ajusterALaTremie, voleesLibres, valeursEscalier, geometrieEscalier, hauteurAFranchir } from './escalier.js';
 import { planTremieSVG, planDepartSVG, planEscalierSeulSVG } from './plantremie.js';
-import { salles, poses, etagesSalles, ecartCommune, ouverturesVoisines, miroirOuverture, niveauSol, corrigerAlerte, effetCorrection, communesProbables, reajusterEtage, alignerSurDessous, raccorderHauteurs, TOLERANCE_REALIGNEMENT, nomSalle, ouvertureDe, rotationDeg, aligner, chevauchements, corriger, ouvertureLibres, entreeDepuis, texteDecalage, planEnsembleSVG } from './assemblage.js';
+import { salles, poses, etagesSalles, ecartCommune, ouverturesVoisines, miroirOuverture, niveauSol, corrigerAlerte, effetCorrection, decalerPourCommune, toutesAlertes, communesProbables, reajusterEtage, alignerSurDessous, raccorderHauteurs, TOLERANCE_REALIGNEMENT, nomSalle, ouvertureDe, rotationDeg, aligner, chevauchements, corriger, ouvertureLibres, entreeDepuis, texteDecalage, planEnsembleSVG } from './assemblage.js';
 import { porteFace, murEpaisseur, porteOuverture, boussole, ouvFace, seuilPassage, murFace, ouvertureHaut, murVide, murOuvertures, pictogramme } from './dessins.js';
 
 const CLE = 'speedyplan.v2';
@@ -2011,10 +2011,23 @@ function cartesCommunes(sl, ps) {
     if (communeOuverte !== i) {
       return `<div class="carte" style="border-color:#ff6b6b"><button type="button" class="sec" data-commune="${i}" style="flex:none;text-align:left;white-space:normal">⚠ Ouverture commune ${nom(c.a)} ↔ ${nom(c.b)} : ${pb.join(', ')}. Touchez pour corriger.</button></div>`;
     }
+    const decaler = ['a', 'b'].map((cote) => {
+      const j = c[cote].salle, cl = structuredClone(etat), sc = salles(cl);
+      const d = decalerPourCommune(sc, cl.communes[i], j);
+      if (!d) return '';
+      const reste = (cl.communes || []).filter((cc) => problemeCommune(sc, poses(sc), cc)).length - (etat.communes || []).filter((cc) => problemeCommune(sl, ps, cc)).length;
+      const avant = new Set(toutesAlertes(sl).map((x) => `${x.piece}:${x.murA}:${x.salle}:${x.murB}`));
+      const nouv = toutesAlertes(sc).filter((x) => !avant.has(`${x.piece}:${x.murA}:${x.salle}:${x.murB}`)).length;
+      const verdict = reste < 0 && !nouv ? `<span style="color:#7ee787">✓ Corrige ${-reste} ouverture${-reste > 1 ? 's' : ''} commune${-reste > 1 ? 's' : ''} sans créer d'autre écart.</span>`
+        : `<span style="color:#f0b429">⚠ ${reste < 0 ? `Corrige ${-reste} ouverture${-reste > 1 ? 's' : ''} commune${-reste > 1 ? 's' : ''}` : 'Ne corrige pas les autres ouvertures communes'}${reste > 0 ? ` et en dérègle ${reste}` : ''}${nouv ? `, crée ${nouv} alerte${nouv > 1 ? 's' : ''} d'alignement` : ''}.</span>`;
+      return `<div class="carte"><p class="resume centre"><b>Décaler « ${esc(nomP(j))} » de ${texteDecalage({ along: d.along, normal: d.normal })}</b></p><p class="aide centre">${verdict}</p>
+        <div class="plan" style="margin:8px 0">${planEnsembleSVG(cl, { zoomCommune: cl.communes[i] })}</div><button type="button" data-comm-dec="${i}:${cote}">Valider ce décalage</button></div>`;
+    }).join('');
     return `<div class="carte" style="border-color:#ff6b6b"><p class="resume centre"><b>Ouverture commune ${nom(c.a)} ↔ ${nom(c.b)}</b></p>
       <div class="plan" style="margin:8px 0">${planEnsembleSVG(etat, { zoomCommune: c })}</div>
       <p class="aide centre" style="margin-top:0"><span style="color:#ff6b6b">■</span> ${nom(c.a)} · <span style="color:#f0b429">■</span> ${nom(c.b)} · vues de dessus</p>
       <p class="aide centre">Ces deux ouvertures sont censées être la même, mais : ${pb.join(', ')}. Vérifiez vos mesures puis corrigez celle qui est fausse.</p>
+      ${decaler ? `<p class="aide centre">Si c'est la position de la pièce qui est fausse, vous pouvez la décaler :</p>${decaler}` : ''}
       <div class="lignes" style="flex-direction:column;gap:8px">
         <button type="button" style="flex:none" data-comm-edit="${i}:a">Modifier l'ouverture de ${nom(c.a)}</button>
         <button type="button" style="flex:none" data-comm-edit="${i}:b">Modifier l'ouverture de ${nom(c.b)}</button>
@@ -2281,6 +2294,11 @@ function etapePieces() {
       const [i, cote] = b.dataset.commEdit.split(':'), c = etat.communes[Number(i)], x = c[cote];
       communeOuverte = null;
       modifierPiece(x.salle, x.ref === 'entree' ? { type: 'entree' } : { type: 'ouv', o: sl[x.salle].ouvertures[x.ref] });
+    }));
+    zone.querySelectorAll('[data-comm-dec]').forEach((b) => b.addEventListener('click', () => {
+      const [i, cote] = b.dataset.commDec.split(':'), c = etat.communes[Number(i)];
+      if (c && decalerPourCommune(sl, c, c[cote].salle)) { alignFait = false; alignInfo = ''; alignAlertes = []; communeOuverte = null; sauver(); }
+      maj();
     }));
     zone.querySelectorAll('[data-comm-sep]').forEach((b) => b.addEventListener('click', () => { etat.communes.splice(Number(b.dataset.commSep), 1); communeOuverte = null; sauver(); maj(); }));
     zone.querySelectorAll('[data-comm-fin]').forEach((b) => b.addEventListener('click', () => { communeOuverte = null; maj(); }));
