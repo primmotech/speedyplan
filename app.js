@@ -313,7 +313,10 @@ function parcoursComplet() {
     P = P.filter((e) => !(e.t === 'Allège' && ty === 'porte') && !(e.t === 'Vitrage' && ty !== 'porte') && !(e.t === 'Ouverture' && ty !== 'porte'));
   }
   const n = etat.piece.murs.length;
-  if (!etat.piece.ferme || n < 3) return P;
+  if (!etat.piece.ferme || n < 3) {
+    if (etat.pieces.length) P.push({ t: 'Pièces', f: etapePieces }); // sortie de secours : revoir le plan des pièces déjà mesurées, même au milieu d'une mesure
+    return P;
+  }
   P.push({ t: 'Ouvertures', f: etapeNbOuvTableau });
   if (etat.ouvertures.length || [...Array(n).keys()].some((i) => voisinesDuMur(i).length)) P.push({ t: 'Mesures des ouvertures', f: etapeListeOuv });
   for (let i = 0; i < n; i++) {
@@ -365,12 +368,15 @@ function barre() {
   bt.hidden = P[i].t === 'Vue 3D' || !salles(etat).some((s) => s.piece.ferme && s.piece.murs.length >= 3);
   bt.textContent = en3d ? '✕ Fermer' : '3D';
   const b2 = $('#b2d');
-  b2.hidden = en3d || bt.hidden || !P.some((e) => e.t === 'Pièces') || P[i].t === 'Pièces'; // en 3D, « Plan 2D » est déjà dans la vue : un seul bouton en haut (Fermer)
+  // « Plan 2D » : toujours possible dès qu'il existe un plan à voir (pièce déjà mesurée ou contour fermé), même en pleine mesure ou en modification ciblée
+  const planExiste = etat.pieces.length > 0 || (etat.piece.ferme && etat.piece.murs.length >= 3);
+  b2.hidden = en3d || !planExiste || !parcoursComplet().some((e) => e.t === 'Pièces') || P[i].t === 'Pièces'; // en 3D, « Plan 2D » est déjà dans la vue : un seul bouton en haut (Fermer)
   const annulable = (cloison || soloEp != null) && instantane;
   $('#prec').disabled = i === 0 && !annulable;
   $('#prec').textContent = annulable ? '✕ Annuler' : '‹ Précédent';
   const fin = i === P.length - 1;
   $('#suiv').disabled = fin && !cloison;
+  $('#suiv').hidden = $('#suiv').disabled || (!cloison && !etat.piece.ferme && !!P[i + 1] && P[i + 1].t === 'Pièces' && P[i].t !== 'Pièces'); // contour ouvert : « Pièces » n'est qu'une sortie (bouton Plan 2D), pas l'étape suivante
   $('#suiv').textContent = fin && cloison ? 'Terminer ✓' : 'Suivant ›';
   document.documentElement.style.setProperty('--hh', `${$('header').offsetHeight}px`);
 }
