@@ -14,7 +14,7 @@ const FONT = 'font-family="system-ui,sans-serif"';
 export function salles(etat) {
   const courante = {
     piece: etat.piece, entree: etat.entree, ouvertures: etat.ouvertures, nbOuv: etat.nbOuv,
-    epaisseurs: etat.epaisseurs, hauteurs: etat.hauteurs, lien: etat.lien || null, nom: etat.nom || '', tremies: etat.tremies || [],
+    epaisseurs: etat.epaisseurs, hauteurs: etat.hauteurs, lien: etat.lien || null, nom: etat.nom || '', tremies: etat.tremies || [], marches: etat.marches || [],
   };
   return [...(etat.pieces || []), courante];
 }

@@ -117,7 +117,18 @@ export function planSVG(etat, opt = {}) {
   };
 
   // Emprise du dessin.
-  const tous = [...pts, ...(exterieur || []), ...(rouge ? [rouge.q, ...(rouge.suite ? [rouge.suite] : [])] : []), ...(fantPts || []), ...polysTr.flat()];
+  // Marches extérieures (pas des escaliers) : rectangles posés contre le mur, vers l'extérieur.
+  const marchesPoly = [];
+  if (ferme && n >= 3) for (const mc of etat.marches || []) {
+    if (!(mc.nombre > 0 && mc.longueur > 0 && mc.profondeur > 0 && mc.distanceCoinGauche != null) || mc.mur >= n) continue;
+    const p0 = pts[mc.mur], q0 = pts[mc.mur + 1], Lm = Math.hypot(q0.x - p0.x, q0.y - p0.y) || 1;
+    const ux = (q0.x - p0.x) / Lm, uy = (q0.y - p0.y) / Lm, ox = uy, oy = -ux, t0 = ep(mc.mur);
+    for (let k = 1; k <= Math.round(mc.nombre); k++) {
+      const a = t0 + (k - 1) * mc.profondeur, b = t0 + k * mc.profondeur, s0 = mc.distanceCoinGauche, s1 = s0 + mc.longueur;
+      marchesPoly.push([[s0, a], [s1, a], [s1, b], [s0, b]].map(([sv, dv]) => ({ x: p0.x + ux * sv + ox * dv, y: p0.y + uy * sv + oy * dv })));
+    }
+  }
+  const tous = [...pts, ...marchesPoly.flat(), ...(exterieur || []), ...(rouge ? [rouge.q, ...(rouge.suite ? [rouge.suite] : [])] : []), ...(fantPts || []), ...polysTr.flat()];
   const xs = tous.map((p) => p.x), ys = tous.map((p) => p.y);
   for (const { o, mur } of ouvs) {
     const e = bouts(mur);
@@ -168,6 +179,8 @@ export function planSVG(etat, opt = {}) {
   // Contour réel.
   const chemin = a.contour.map((p, i) => (i ? 'L' : 'M') + P(p)).join(' ') + (ferme ? ' Z' : '');
   if (n) svg += `<path d="${chemin}" fill="${ferme ? c.remplissage : 'none'}" stroke="${c.mur}" stroke-width="${r(trait)}" stroke-linejoin="round" stroke-linecap="round"/>`;
+
+  for (const pl of marchesPoly) svg += `<polygon points="${pl.map(P).join(' ')}" fill="rgba(214,170,90,.30)" stroke="#d6aa5a" stroke-width="${r(trait)}" stroke-linejoin="round"/>`;
 
   for (const pl of polysTr) svg += `<polygon points="${pl.map(P).join(' ')}" fill="rgba(199,146,234,.25)" stroke="#c792ea" stroke-width="${r(trait * 1.6)}" stroke-dasharray="${r(trait * 5)} ${r(trait * 3.5)}"/>`;
 
@@ -343,6 +356,47 @@ export function seuilSVG(hauteur) {
     s += texteRouge(xa - 10, (yS + g) / 2 + 5, connu ? `${fmt(hauteur)} cm` : '? cm', 'end', 16);
   }
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 215" role="img" aria-label="Seuil de la porte, vue de l'extérieur">${s}</svg>`;
+}
+
+/**
+ * Marches extérieures d'un mur (ce ne sont pas des escaliers), vues de dessus depuis l'intérieur de la pièce :
+ * le mur est horizontal, le coin gauche à gauche, l'extérieur en haut, les marches descendent vers le haut du dessin.
+ * focus : 'mur' | 'nombre' | 'position' | 'longueur' | 'profondeur' (la valeur demandée est en rouge).
+ */
+export function marchesSVG(etat, m, focus) {
+  const c = SOMBRE, murs = etat.piece.murs, i = m.mur ?? 0, L = murs[i] ? murs[i].longueur : 300;
+  const t = etat.epaisseurs && etat.epaisseurs[i] > 0 ? etat.epaisseurs[i] : (epaisseurConnue(etat, i) || 25);
+  const N = m.nombre > 0 ? Math.round(m.nombre) : 2, prof = m.profondeur > 0 ? m.profondeur : 28;
+  const lg = m.longueur > 0 ? m.longueur : Math.min(L, 100), d0 = m.distanceCoinGauche != null ? m.distanceCoinGauche : Math.max(0, (L - lg) / 2);
+  const haut = N * prof, taille = Math.max(L, haut * 2.2, 120), police = taille / 22, tr = taille / 160;
+  const minX = -police * 3, maxX = L + police * 3, minY = -haut - police * 4.2, maxY = t + police * 5;
+  let s = `<rect x="0" y="0" width="${r(L)}" height="${r(t)}" fill="${c.bande}" stroke="${focus === 'mur' ? ROUGE : c.mur}" stroke-width="${r(tr * (focus === 'mur' ? 3 : 1.2))}"/>`;
+  for (const { o, mur } of listeOuvertures(etat, murs.length)) if (mur === i) s += `<rect x="${r(o.distanceCoinGauche)}" y="${r(-tr)}" width="${r(o.largeur)}" height="${r(t + 2 * tr)}" fill="#0f1419" stroke="${c.porte}" stroke-width="${r(tr)}"/>`;
+  for (let k = 1; k <= N; k++) {
+    s += `<rect x="${r(d0)}" y="${r(-k * prof)}" width="${r(lg)}" height="${r(prof)}" fill="rgba(214,170,90,.30)" stroke="${focus === 'nombre' ? ROUGE : '#d6aa5a'}" stroke-width="${r(tr * (focus === 'nombre' ? 2.4 : 1.4))}"/>`;
+    s += `<text x="${r(d0 + lg / 2)}" y="${r(-k * prof + prof / 2 + police * 0.35)}" fill="${c.texte}" font-size="${r(Math.min(police * 0.95, prof * 0.7))}" text-anchor="middle" ${FONT}>${k}</text>`;
+  }
+  s += `<circle cx="0" cy="0" r="${r(tr * 3)}" fill="${c.mur}"/><text x="${r(-police * 0.3)}" y="${r(t + police * 1.3)}" fill="${c.doux}" font-size="${r(police * 0.8)}" text-anchor="start" ${FONT}>coin gauche</text>`;
+  s += `<text x="${r(L / 2)}" y="${r(minY + police * 1.1)}" fill="${c.doux}" font-size="${r(police * 0.85)}" text-anchor="middle" ${FONT}>extérieur (devant vous)</text>`;
+  s += `<text x="${r(L / 2)}" y="${r(maxY - police * 0.5)}" fill="${c.doux}" font-size="${r(police * 0.85)}" text-anchor="middle" ${FONT}>intérieur : vous êtes ici</text>`;
+  const v = (x) => (x != null && x > 0 ? fmt(x) : '?');
+  if (focus === 'position') {
+    const y = t + police * 2.9;
+    s += `<line x1="0" y1="${r(t)}" x2="0" y2="${r(y + police * 0.5)}" stroke="${ROUGE}" stroke-width="${r(tr)}" stroke-dasharray="${r(tr * 3)} ${r(tr * 2)}"/><line x1="${r(d0)}" y1="0" x2="${r(d0)}" y2="${r(y + police * 0.5)}" stroke="${ROUGE}" stroke-width="${r(tr)}" stroke-dasharray="${r(tr * 3)} ${r(tr * 2)}"/>`;
+    if (d0 > 1) s += fleche(0, y, d0, y, r(tr * 2), r(police * 1.1));
+    s += texteRouge(d0 / 2, y + police * 1.3, m.distanceCoinGauche != null ? fmt(m.distanceCoinGauche) : '?', 'middle', r(police * 1.1));
+  } else if (focus === 'longueur') {
+    const y = -haut - police * 1.9;
+    s += fleche(d0, y, d0 + lg, y, r(tr * 2), r(police * 1.1));
+    s += texteRouge(d0 + lg / 2, y - police * 0.7, v(m.longueur), 'middle', r(police * 1.1));
+  } else if (focus === 'profondeur') {
+    const x = d0 + lg + police * 1.6;
+    s += fleche(x, 0, x, -prof, r(tr * 2), r(police * 1.1));
+    s += texteRouge(x + police * 0.8, -prof / 2 + police * 0.4, v(m.profondeur), 'start', r(police * 1.1));
+  } else if (focus === 'nombre') {
+    s += texteRouge(d0 + lg + police * 0.8, -haut / 2 + police * 0.4, m.nombre > 0 ? String(N) : '?', 'start', r(police * 1.3));
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${r(minX)} ${r(minY)} ${r(maxX - minX)} ${r(maxY - minY)}" role="img" aria-label="Marches extérieures vues de dessus">${s}</svg>`;
 }
 
 /** Épaisseur déjà connue du mur i avant l'étape « épaisseur » : celle de la porte d'entrée (mur 1), d'une ouverture mesurée sur ce mur, sinon celle de la porte d'entrée (provisoire). */

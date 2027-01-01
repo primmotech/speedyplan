@@ -250,6 +250,26 @@ export function construireTout(etat) {
         faces.push({ mur: i + dec, kind: 'outer', niv: et[j], pts: [T({ x: a.x, y: -a.y, z: planSol - dz }), T({ x: b.x, y: -b.y, z: planSol - dz }), T({ x: b.x, y: -b.y, z: 0 }), T({ x: a.x, y: -a.y, z: 0 })] });
       }
     }
+    // Marches extérieures (pas des escaliers) : blocs posés contre le mur, du sol extérieur jusqu'au niveau de la pièce.
+    if (solActif && et[j] === et[racine] && (s.marches || []).length && dz - planSol > 0) {
+      const Ph = analyser(s.piece.murs, true).pts, nn = s.piece.murs.length, hh = dz - planSol;
+      for (const mc of s.marches) {
+        if (!(mc.nombre > 0 && mc.longueur > 0 && mc.profondeur > 0 && mc.distanceCoinGauche != null) || mc.mur >= nn) continue;
+        const i = mc.mur, p = Ph[i], q = Ph[(i + 1) % nn], Lm = Math.hypot(q.x - p.x, q.y - p.y);
+        if (Lm < 1) continue;
+        const u = { x: (q.x - p.x) / Lm, y: (q.y - p.y) / Lm }, out = { x: u.y, y: -u.x };
+        const t = s.epaisseurs && s.epaisseurs[i] > 0 ? s.epaisseurs[i] : 0;
+        const Nn = Math.round(mc.nombre), h = hh / (Nn + 1), s0 = mc.distanceCoinGauche, s1 = s0 + mc.longueur, zb = planSol - dz;
+        const pt = (sv, dv, z) => T({ x: p.x + u.x * sv + out.x * (t + dv), y: -(p.y + u.y * sv + out.y * (t + dv)), z });
+        for (let k = 1; k <= Nn; k++) {
+          const a = (k - 1) * mc.profondeur, b = k * mc.profondeur, zt = -k * h;
+          faces.push({ mur: i + dec, kind: 'stair', niv: et[j], pts: [pt(s0, a, zt), pt(s1, a, zt), pt(s1, b, zt), pt(s0, b, zt)] });
+          faces.push({ mur: i + dec, kind: 'stairR', niv: et[j], pts: [pt(s0, b, zb), pt(s1, b, zb), pt(s1, b, zt), pt(s0, b, zt)] });
+          faces.push({ mur: i + dec, kind: 'stairR', niv: et[j], pts: [pt(s0, a, zb), pt(s0, b, zb), pt(s0, b, zt), pt(s0, a, zt)] });
+          faces.push({ mur: i + dec, kind: 'stairR', niv: et[j], pts: [pt(s1, a, zb), pt(s1, b, zb), pt(s1, b, zt), pt(s1, a, zt)] });
+        }
+      }
+    }
     // Escaliers des trémies de cette pièce : marches (dessus) et contremarches.
     (s.tremies || []).forEach((t, k) => {
       if (!t.escalier || !t.escalier.present) return;
@@ -288,7 +308,7 @@ export function construireTout(etat) {
     // Cote verticale devant l'ouverture d'entrée (mur 1 de la pièce d'entrée) : du sol extérieur au sol de la pièce.
     const fm = faces.find((f) => f.mur === decs[racine] && f.kind === 'outer');
     const o = sortant[decs[racine]];
-    if (fm && o) {
+    if (false && fm && o) { // la cote du seuil n'est plus écrite sur le plan 3D
       const a = fm.pts[0], b = fm.pts[1], mx = (a.x + b.x) / 2 + o.x * 45, my = (a.y + b.y) / 2 + o.y * 45;
       cotes.push({ a: { x: mx, y: my, z: planSol }, b: { x: mx, y: my, z: 0 }, texte: `${Number.isInteger(hs) ? hs : hs.toFixed(1).replace('.', ',')} cm` });
     }

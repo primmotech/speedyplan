@@ -1,7 +1,7 @@
 import {
   analyser, fermetureAuto, fermetureUnMur, repartir, ajuster, orientationFacade, nomCardinal, capDepuisOrientation, norm360,
 } from './geometry.js';
-import { planSVG, seuilSVG, legende, fmt } from './plan.js';
+import { planSVG, seuilSVG, legende, fmt, marchesSVG } from './plan.js';
 import { construireTout, dessiner } from './vue3d.js';
 import { nouvelleTremie, origineTremie, refTremie, estRefTremie, indexTremie, polygoneTremieEtage } from './tremie.js';
 import { nouvelEscalier, ajusterJonctions, texteEscalier, emprise, GIRON_DEFAUT, geometrieSeule, ajusterALaTremie, voleesLibres, valeursEscalier, geometrieEscalier, hauteurAFranchir } from './escalier.js';
@@ -31,14 +31,15 @@ const neuf = () => ({
   pieces: [], // pièces déjà mesurées (même contenu que la pièce en cours) ; la pièce en cours est toujours la dernière
   communes: [], // ouvertures communes à deux pièces, en plus du lien de mesure : [{a:{salle,ref}, b:{salle,ref}}]
   tremies: [], // trémies de la pièce en cours (plafond → étage, sol → cave)
+  marches: [], // marches extérieures (pas des escaliers) : [{mur, nombre, distanceCoinGauche, longueur, profondeur}]
   nom: '', // nom de la pièce en cours (vide : « Pièce n »)
   lien: null, // pièce en cours : { de: pièce d'origine, ouv: indice de l'ouverture partagée, decalage:{along,normal} } ; null pour la première
 });
 
 /** Fiche valide à partir de données lues (stockage ou fichier) ; null si elles n'y ressemblent pas. */
-const CHAMPS_PIECE = ['piece', 'entree', 'ouvertures', 'nbOuv', 'epaisseurs', 'hauteurs', 'lien', 'nom', 'tremies'];
+const CHAMPS_PIECE = ['piece', 'entree', 'ouvertures', 'nbOuv', 'epaisseurs', 'hauteurs', 'lien', 'nom', 'tremies', 'marches'];
 const extraire = (src) => Object.fromEntries(CHAMPS_PIECE.map((k) => [k, src[k]]));
-const remplir = (cible, src) => Object.assign(cible, extraire(src), { lien: src.lien || null, nom: src.nom || '', tremies: src.tremies || [] });
+const remplir = (cible, src) => Object.assign(cible, extraire(src), { lien: src.lien || null, nom: src.nom || '', tremies: src.tremies || [], marches: src.marches || [] });
 
 function depuis(s) {
   try {
@@ -53,6 +54,8 @@ function depuis(s) {
       e.tremies = Array.isArray(s.tremies) ? s.tremies : [];
       e.communes = Array.isArray(s.communes) ? s.communes.filter((c) => c && c.a && c.b) : [];
       for (const p of e.pieces) if (p && !Array.isArray(p.tremies)) p.tremies = [];
+      for (const p of e.pieces) if (p && !Array.isArray(p.marches)) p.marches = [];
+      if (!Array.isArray(e.marches)) e.marches = [];
       e.lien = s.lien && typeof s.lien === 'object' ? s.lien : null;
       if (e.pieces.some((p) => !p || !p.piece || !Array.isArray(p.piece.murs) || !p.entree)) return null;
       // Anciennes fiches : l'ouverture partagée d'une pièce liée n'avait pas gardé son type (une « ouverture libre » était dessinée en porte).
@@ -292,6 +295,7 @@ function filtrerCloison(P) {
   const c = cloison, idx = (t) => P.findIndex((e) => e.t === t);
   let R;
   if (c.type === 'mur') R = P.filter((e) => e.t === 'Murs');
+  else if (c.type === 'marches') R = P.filter((e) => /^Marches/.test(e.t));
   else if (c.type === 'hauteur') R = P.filter((e) => e.t === `Mur ${c.i + 1} · hauteur`);
   else if (c.type === 'tremies') { const a = idx('Trémies'), b = idx('Plan terminé'); R = a >= 0 ? P.slice(a, b > a ? b : P.length) : []; }
   else if (c.type === 'entree') {
@@ -326,6 +330,10 @@ function parcoursComplet() {
       const liste = etat.ouvertures.filter((o) => o.mur === i);
       liste.forEach((o, j) => P.push(...etapesOuverture(o, i, j, liste.length)));
     }
+  }
+  if (hauteurMarches() > 0) { // marches extérieures : seulement s'il y a un sol extérieur plus bas (seuil)
+    P.push({ t: 'Marches extérieures', f: etapeListeMarches });
+    (etat.marches || []).forEach((m, j) => P.push(...etapesMarches(m, j)));
   }
   P.push({ t: 'Épaisseur des murs', f: etapeEpaisseursMurs });
   for (let i = 0; i < n; i++) {
@@ -1056,6 +1064,92 @@ function etapeListeOuv() {
     const [i, k] = b.dataset.reprendre.split(':').map(Number);
     reprendreOuverture(i, k);
   }));
+}
+
+// ---------- Marches extérieures (pas des escaliers) ----------
+/** Hauteur à franchir entre le sol extérieur et le sol de la pièce j (seuil du bâtiment + niveau de la pièce) ; 0 s'il n'y a pas de sol extérieur plus bas. */
+function hauteurMarchesSalle(sl, j) {
+  try {
+    const hs = Number(etat.seuil && etat.seuil.hauteur) || 0;
+    const rac = sl.findIndex((x) => x && !x.lien), et = etagesSalles(sl);
+    if (!(hs > 0) || rac < 0 || et[j] !== et[rac]) return 0;
+    return Math.max(0, hs + niveauSol(sl, j));
+  } catch { return 0; }
+}
+const hauteurMarches = () => { const sl = salles(etat); return hauteurMarchesSalle(sl, sl.length - 1); };
+
+function etapeListeMarches() {
+  const H = hauteurMarches();
+  const vue = cloison && cloison.type === 'marches' ? cloison.i : null;
+  const lignes = (etat.marches || []).map((m, j) => ({ m, j })).filter(({ m }) => vue == null || m.mur === vue).map(({ m, j }) => {
+    const ok = m.nombre > 0 && m.longueur > 0 && m.profondeur > 0 && m.distanceCoinGauche != null;
+    return `<div style="display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid #2a3a4a">
+      <div style="flex:1"><b>Mur ${m.mur + 1}</b> · ${m.nombre > 0 ? m.nombre : '?'} marche(s)
+      <div class="aide" style="margin:0">${ok ? `${fmt(m.longueur)} cm de large · ${fmt(m.profondeur)} cm de profondeur · à ${fmt(m.distanceCoinGauche)} cm du coin gauche` : 'à mesurer'}</div></div>
+      <button type="button" class="sec" style="flex:none;width:auto;padding:8px 14px" data-mm="${j}">Modifier</button>
+      <button type="button" class="danger" style="flex:none;width:auto;padding:8px 14px" data-ms="${j}" title="Supprimer ces marches">✕</button></div>`;
+  });
+  app.innerHTML = `<div class="plan" id="dessin">${planSVG(etat, {})}</div>
+    <p class="aide"><b>Marches extérieures</b> — ce ne sont pas des escaliers : quelques marches posées contre un mur, entre le sol extérieur et le niveau de cette pièce (${fmt(H)} cm à franchir). Placez-vous à l'intérieur, face au mur, et regardez vers l'extérieur : les marches descendent devant vous. Pour un vrai escalier, utilisez une trémie.${lignes.length ? '' : ' Aucune marche pour le moment.'}</p>
+    ${lignes.length ? `<div class="carte">${lignes.join('')}</div>` : ''}
+    <div class="lignes" style="margin-bottom:12px"><button id="bAjMarches" type="button">＋ Ajouter des marches</button></div>`;
+  $('#bAjMarches').addEventListener('click', () => {
+    etat.marches = etat.marches || [];
+    etat.marches.push({ mur: vue != null ? vue : 0, nombre: 2, distanceCoinGauche: null, longueur: null, profondeur: null });
+    sauver();
+    versEtape(`Marches ${etat.marches.length} · mur`);
+  });
+  app.querySelectorAll('[data-mm]').forEach((b) => b.addEventListener('click', () => versEtape(`Marches ${Number(b.dataset.mm) + 1} · mur`)));
+  app.querySelectorAll('[data-ms]').forEach((b) => b.addEventListener('click', async () => {
+    if (!(await confirmer('Supprimer ces marches ?', 'Oui, supprimer'))) return;
+    etat.marches.splice(Number(b.dataset.ms), 1);
+    sauver(); rendre();
+  }));
+}
+
+/** Les cinq écrans d'un jeu de marches : mur, nombre, position, longueur, profondeur. */
+function etapesMarches(m, j) {
+  const T = (s) => `Marches ${j + 1} · ${s}`;
+  const ch = (k) => `marches.${j}.${k}`;
+  const Lmur = () => (etat.piece.murs[m.mur] ? etat.piece.murs[m.mur].longueur : 0);
+  const regard = " Placez-vous à l'intérieur de la pièce, face au mur, et regardez vers l'extérieur : les marches descendent devant vous. Ce ne sont pas des escaliers.";
+  const debord = () => (m.distanceCoinGauche != null && m.longueur > 0 && Lmur() > 0 && m.distanceCoinGauche + m.longueur > Lmur() + 0.5
+    ? `Attention : les marches dépassent le mur (${fmt(m.distanceCoinGauche)} + ${fmt(m.longueur)} = ${fmt(m.distanceCoinGauche + m.longueur)} cm pour un mur de ${fmt(Lmur())} cm).` : '');
+  return [
+    { t: T('mur'), f: () => {
+      app.innerHTML = `<div class="plan" id="dessin">${planSVG(etat, { murActif: m.mur })}</div>
+        <p class="aide">Sur quel mur se trouvent ces marches extérieures (pas un escalier) ?</p>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-bottom:12px">${etat.piece.murs.map((mm, i) => `<button type="button" class="${m.mur === i ? '' : 'sec'}" data-w="${i}" style="width:auto;padding:10px 14px">Mur ${i + 1} · ${fmt(mm.longueur)} cm</button>`).join('')}</div>`;
+      app.querySelectorAll('[data-w]').forEach((b) => b.addEventListener('click', () => { m.mur = Number(b.dataset.w); sauver(); aller(etat.etape + 1); }));
+    } },
+    { t: T('nombre'), f: () => ecranMesure({
+      aide: `Combien de marches (pas un escalier) ? Comptez les marches séparées du sol jusqu'au seuil, sans le seuil lui-même.${regard}`,
+      planMur: m.mur,
+      dessin: () => marchesSVG(etat, m, 'nombre'),
+      corps: champ('Nombre de marches', ch('nombre'), 'num') + '<p class="aide" id="noteMarche" style="margin:8px 0 0"></p>',
+      apres: () => { const H = hauteurMarches(), N = Math.round(m.nombre); const el = $('#noteMarche'); if (el) el.textContent = N > 0 ? `Hauteur à franchir : ${fmt(H)} cm. Chaque marche monte de ${fmt(H / (N + 1))} cm (la dernière hauteur mène au seuil).` : ''; },
+    }) },
+    { t: T('position'), f: () => ecranMesure({
+      aide: `Mesurez la distance entre le coin gauche du mur et le bord gauche des marches : c'est la flèche rouge.${regard}`,
+      planMur: m.mur,
+      dessin: () => marchesSVG(etat, m, 'position'),
+      corps: champ('Distance depuis le coin gauche (cm)', ch('distanceCoinGauche'), 'num') + ALERTE,
+      apres: () => montrerAlerte(debord()),
+    }) },
+    { t: T('longueur'), f: () => ecranMesure({
+      aide: `Mesurez la longueur de la marche, d'un bout à l'autre le long du mur : c'est la flèche rouge.${regard}`,
+      planMur: m.mur,
+      dessin: () => marchesSVG(etat, m, 'longueur'),
+      corps: champ('Longueur de la marche (cm)', ch('longueur'), 'num') + ALERTE,
+      apres: () => montrerAlerte(debord()),
+    }) },
+    { t: T('profondeur'), f: () => ecranMesure({
+      aide: `Mesurez la profondeur d'une marche, du mur vers l'extérieur : c'est la flèche rouge. Toutes les marches ont la même profondeur.${regard}`,
+      planMur: m.mur,
+      dessin: () => marchesSVG(etat, m, 'profondeur'),
+      corps: champ('Profondeur d\'une marche (cm)', ch('profondeur'), 'num'),
+    }) },
+  ];
 }
 
 function etapeTypeOuv(o) {
@@ -1938,6 +2032,7 @@ function indexEtape(cible) {
   if (!cible) return 0;
   if (cible.type === 'mur') return trouve('Murs');
   if (cible.type === 'tremies') return trouve('Trémies');
+  if (cible.type === 'marches') return trouve('Marches extérieures');
   if (cible.type === 'hauteur') return trouve(`Mur ${cible.i + 1} · hauteur`);
   if (cible.type === 'epaisseur') return trouve(`Mur ${cible.i + 1} · épaisseur`);
   if (cible.type === 'entree') return trouve(etat.lien ? (estRefTremie(etat.lien.ouv) ? 'Départ depuis la trémie' : 'Position de l\'ouverture d\'entrée') : 'Type de l\'ouverture d\'entrée'); // pièce de départ : on peut changer le type (porte, fenêtre, ouverture libre)
@@ -1975,7 +2070,7 @@ function modifierPiece(k, cible = null) {
     cible = { type: 'ouv', o };
   }
   { const P = parcoursComplet(), t = P[indexEtape(cible)].t;
-    cloison = cible && ['mur', 'hauteur', 'tremies', 'entree', 'ouv'].includes(cible.type) ? cible : null;
+    cloison = cible && ['mur', 'hauteur', 'tremies', 'entree', 'ouv', 'marches'].includes(cible.type) ? cible : null;
     etat.etape = Math.max(0, parcours().findIndex((e) => e.t === t)); }
   sauver();
   rendre();
@@ -2041,7 +2136,7 @@ function demarrerPiece(salle, ref) {
   etat.entree = parTremie
     ? { epaisseurMur: null, porte: { largeur: null, hauteur: null, vitreHaut: false, vitreBas: false, ouverture: 'interieur', charniere: 'gauche', distanceCoinGauche: null } }
     : entreeDepuis(o, e);
-  etat.ouvertures = []; etat.nbOuv = {}; etat.epaisseurs = {}; etat.hauteurs = {}; etat.nom = ''; etat.tremies = [];
+  etat.ouvertures = []; etat.nbOuv = {}; etat.epaisseurs = {}; etat.hauteurs = {}; etat.nom = ''; etat.tremies = []; etat.marches = [];
   { const tr = parTremie ? X.tremies[indexTremie(ref)] : null;
     etat.lien = { de: salle, ouv: ref, decalage: { along: 0, normal: 0 }, ...(tr ? { d1: tr.d1, d2: tr.d2, angle: 0 } : {}) }; }
   ajoutPiece = false; ouvChoisie = null;
@@ -2157,6 +2252,7 @@ function carteSelection(sl) {
       ${btn('data-m="hauteur"', 'La hauteur du mur')}
       ${btn('data-m="epaisseur"', "L'épaisseur du mur")}
       ${btn('data-m="ouv"', `Les ouvertures du mur (${surMur.length + (murChoisi === 0 ? 1 : 0)})`)}
+      ${hauteurMarchesSalle(sl, pieceChoisie) > 0 ? btn('data-m="marches"', `Les marches extérieures du mur (${(S.marches || []).filter((x) => x.mur === murChoisi).length}) · pas un escalier`) : ''}
     </div>
     <div class="lignes" style="margin-top:12px"><button id="bAutreMur" type="button" class="sec">‹ Un autre mur</button></div></div>`;
 }
@@ -2411,6 +2507,7 @@ function etapePieces() {
       if (m === 'mur') modifierPiece(k, { type: 'mur', i });
       else if (m === 'hauteur') modifierPiece(k, { type: 'hauteur', i });
       else if (m === 'epaisseur') modifierPiece(k, { type: 'epaisseur', i });
+      else if (m === 'marches') modifierPiece(k, { type: 'marches', i });
       else if (m === 'ouv') { sousMenu = 'ouv'; maj(); }
       else if (m === 'retMur') { sousMenu = null; maj(); }
       else if (m === 'retOuv') { sousMenu = 'ouv'; maj(); }
