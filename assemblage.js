@@ -533,32 +533,56 @@ export function reajusterEtage(sl, niveau, tol = TOLERANCE_REALIGNEMENT) {
       if (r.applique && (Math.abs(r.applique.along) > 0.05 || Math.abs(r.applique.normal) > 0.05)) rap.deplacees.push({ piece: j, ...r.applique });
     }
   }
-  // 2) il reste des murs en prolongement qui ne coïncident pas : on change les distances intérieures (on déplace un mur de la pièce)
+  // 2) il reste des murs en prolongement qui ne coïncident pas : on traite d'abord les lignes les plus longues (somme des murs alignés sur la même ligne,
+  //    toutes pièces de l'étage confondues), on déplace toujours le mur de la ligne la plus courte vers la plus longue.
   const vus = new Set();
-  for (let tour = 0; tour < 20; tour++) {
-    let change = false;
-    for (const j of idx) {
-      const ps = poses(sl);
-      if (!ps[j]) continue;
-      const polys = polygones(sl, ps);
-      let m = null, face = null;
-      for (const f of ['ext', 'int']) {
-        m = alignements(sl, ps, j, { faces: [f], tol }).auto.find((x) => Math.abs(x.d) > 0.05 && !vus.has(`${x.piece}:${x.murA}:${j}:${x.murB}`));
-        if (m) { face = f; break; }
+  const poids = (ps, k, w, face) => { // longueur totale des murs de l'étage qui sont sur la même ligne que le mur w de la pièce k
+    const A = murGlobal(sl[k], ps[k], w, face);
+    let tot = 0;
+    for (const i of idx) {
+      if (!ps[i] || !sl[i].piece.ferme) continue;
+      for (let x = 0; x < sl[i].piece.murs.length; x++) {
+        const B = murGlobal(sl[i], ps[i], x, face);
+        if (A.u.x * B.u.x + A.u.y * B.u.y < 0.999) continue;
+        const d = ((B.p.x + B.q.x) / 2 - A.p.x) * A.n.x + ((B.p.y + B.q.y) / 2 - A.p.y) * A.n.y;
+        if (Math.abs(d) <= 0.6) tot += B.len;
       }
-      if (!m) continue;
+    }
+    return tot;
+  };
+  for (let tour = 0; tour < 60; tour++) {
+    const ps = poses(sl);
+    const polys = polygones(sl, ps);
+    const cands = [];
+    for (const j of idx) {
+      if (!ps[j]) continue;
+      for (const f of ['ext', 'int']) {
+        for (const x of alignements(sl, ps, j, { faces: [f], tol }).auto) {
+          if (Math.abs(x.d) <= 0.05 || vus.has(`${x.piece}:${x.murA}:${j}:${x.murB}`)) continue;
+          const wB = poids(ps, j, x.murB, f), wA = poids(ps, x.piece, x.murA, f);
+          cands.push({ m: x, j, face: f, wA, wB, haut: Math.max(wA, wB) });
+        }
+      }
+    }
+    if (!cands.length) break;
+    cands.sort((p, q) => q.haut - p.haut);
+    let change = false;
+    for (const c of cands) {
+      const { m, j, face } = c;
       vus.add(`${m.piece}:${m.murA}:${j}:${m.murB}`);
       const nB = murGlobal(sl[j], ps[j], m.murB, 'int').n;
       const options = [
-        { salle: j, mur: m.murB, delta: m.v.x * nB.x + m.v.y * nB.y },
-        { salle: m.piece, mur: m.murA, delta: m.d },
+        { salle: j, mur: m.murB, delta: m.v.x * nB.x + m.v.y * nB.y, w: c.wB },
+        { salle: m.piece, mur: m.murA, delta: m.d, w: c.wA },
       ];
+      if (c.wA < c.wB) options.reverse(); // on déplace le mur de la ligne la plus courte
       let fait = false;
       for (const o of options) {
         if (face === 'int' && estFacade(sl, ps, polys, et, o.salle, o.mur)) continue; // un mur intérieur : on ne touche pas aux façades
         if (deplacerMur(sl[o.salle], o.mur, o.delta)) { rap.murs.push({ piece: o.salle, mur: o.mur, delta: r2(o.delta) }); fait = change = true; break; }
       }
       if (!fait) rap.impossibles.push({ pieceA: m.piece, murA: m.murA, pieceB: j, murB: m.murB, d: r2(m.d) });
+      if (change) break; // les positions ont changé : on recalcule tout
     }
     if (!change) break;
   }
