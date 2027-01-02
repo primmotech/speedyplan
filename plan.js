@@ -161,7 +161,7 @@ export function planSVG(etat, opt = {}) {
   const hLeg = lignesLeg.length ? police * 1.5 * lignesLeg.length + police : 0;
 
   const vbX = minX, vbY = minY, vbW = maxX - minX, hauteur = maxY - minY, vbH = hauteur + hLeg;
-  const trait = taille / 160;
+  const trait = taille / 210;
   const P = (p) => `${r(p.x)},${r(p.y)}`;
   const P_ = P;
   let svg = '';
@@ -187,8 +187,8 @@ export function planSVG(etat, opt = {}) {
   // Mur dont on parle (surligné en rouge, avec son coin gauche).
   if (opt.murActif != null && opt.murActif < n) {
     const p = pts[opt.murActif], q = pts[opt.murActif + 1];
-    svg += `<line x1="${r(p.x)}" y1="${r(p.y)}" x2="${r(q.x)}" y2="${r(q.y)}" stroke="${ROUGE}" stroke-width="${r(trait * 3.2)}" stroke-linecap="round"/>`;
-    svg += `<circle cx="${r(p.x)}" cy="${r(p.y)}" r="${r(trait * 3.4)}" fill="${ROUGE}"/>`;
+    svg += `<line x1="${r(p.x)}" y1="${r(p.y)}" x2="${r(q.x)}" y2="${r(q.y)}" stroke="${ROUGE}" stroke-width="${r(trait * 2)}" stroke-linecap="round"/>`;
+    svg += `<circle cx="${r(p.x)}" cy="${r(p.y)}" r="${r(trait * 2.4)}" fill="${ROUGE}"/>`;
     const L = Math.hypot(q.x - p.x, q.y - p.y) || 1;
     const nx = (q.y - p.y) / L, ny = -(q.x - p.x) / L; // vers l'extérieur
     if (!opt.mesureEp) svg += texteRouge((p.x + q.x) / 2 + nx * (police * 3.4 + ep(opt.murActif)), (p.y + q.y) / 2 + ny * (police * 3.4 + ep(opt.murActif)) + police * 0.4, `Mur ${opt.murActif + 1}`, 'middle', r(police * 1.3));
@@ -454,34 +454,34 @@ function ouvertureSVG(o, p, q, c, trait, police) {
   const mode = o.mode || (type === 'fenetre' ? 'fixe' : 'battante');
   const line = (x1, y1, x2, y2, sw, extra = '') => `<line x1="${T(x1, y1).x.toFixed(2)}" y1="${T(x1, y1).y.toFixed(2)}" x2="${T(x2, y2).x.toFixed(2)}" y2="${T(x2, y2).y.toFixed(2)}" stroke="${col}" stroke-width="${r(sw)}" ${extra}/>`;
   let s = '';
-  if (type === 'ouverture') s += line(xg, 0, xd, 0, trait * 3, `stroke-dasharray="${r(trait * 2)} ${r(trait * 2)}"`);
-  else s += line(xg, 0, xd, 0, trait * 3);
-  if (type === 'fenetre') s += line(xg, trait * 2.2, xd, trait * 2.2, trait * 0.9);
+  if (type === 'ouverture') s += line(xg, 0, xd, 0, trait * 1.8, `stroke-dasharray="${r(trait * 2)} ${r(trait * 2)}"`);
+  else s += line(xg, 0, xd, 0, trait * 1.8);
+  if (type === 'fenetre') s += line(xg, trait * 2, xd, trait * 2, trait * 0.7);
   const interieur = o.ouverture !== 'exterieur';
   const gauche = o.charniere !== 'droite';
   if (mode === 'coulissante') {
     const g = o.coulisse !== 'droite';
     const a = g ? xg - w * 0.5 : xd - w * 0.5;
-    const yo = trait * 4.5;
-    s += line(a, yo, a + w, yo, trait * 2);
+    const yo = trait * 3.5;
+    s += line(a, yo, a + w, yo, trait * 1.1);
     const tip = g ? xg - w * 0.55 : xd + w * 0.55, from = g ? xg - w * 0.15 : xd + w * 0.15;
-    const ya = yo + trait * 5;
-    s += line(from, ya, tip, ya, trait * 1.2);
-    const dir = g ? 1 : -1, tl = police * 0.7;
+    const ya = yo + trait * 4;
+    s += line(from, ya, tip, ya, trait * 0.8);
+    const dir = g ? 1 : -1, tl = police * 0.5;
     s += `<polygon points="${P(tip, ya)} ${P(tip + dir * tl, ya - tl * 0.4)} ${P(tip + dir * tl, ya + tl * 0.4)}" fill="${col}"/>`;
   } else if (type === 'fenetre' && mode === 'double') {
     const sens = interieur ? 1 : -1, rr = w / 2;
     for (const [charn, libre, gch] of [[xg, xg + rr, true], [xd, xd - rr, false]]) {
       const sweep = (gch ? 1 : 0) ^ (sens === 1 ? 0 : 1);
       s += `<path d="M${P(libre, 0)} A${r(rr)},${r(rr)} 0 0 ${sweep} ${P(charn, sens * rr)} L${P(charn, 0)}" fill="none" stroke="${col}" stroke-width="${r(trait * 0.8)}" stroke-dasharray="${r(trait * 2)} ${r(trait * 1.5)}"/>`;
-      s += line(charn, 0, charn, sens * rr, trait * 1.2);
+      s += line(charn, 0, charn, sens * rr, trait * 0.8);
     }
   } else if ((type === 'porte' && mode === 'battante') || (type === 'fenetre' && (mode === 'battant' || mode === 'oscillo'))) {
     const sens = interieur || mode === 'oscillo' ? 1 : -1;
     const charn = gauche ? xg : xd, libre = gauche ? xd : xg;
     const sweep = (gauche ? 1 : 0) ^ (sens === 1 ? 0 : 1);
     s += `<path d="M${P(libre, 0)} A${r(w)},${r(w)} 0 0 ${sweep} ${P(charn, sens * w)} L${P(charn, 0)}" fill="none" stroke="${col}" stroke-width="${r(trait * 0.8)}" stroke-dasharray="${r(trait * 2)} ${r(trait * 1.5)}"/>`;
-    s += line(charn, 0, charn, sens * w, trait * 1.2);
+    s += line(charn, 0, charn, sens * w, trait * 0.8);
   }
   // Petite cote : distance du coin gauche au bord gauche de l'ouverture.
   if (xg > 0) {
