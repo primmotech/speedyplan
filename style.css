@@ -113,3 +113,7 @@ header { position: sticky; }
 
 button.plus-point { display: flex; align-items: center; justify-content: center; width: 26px; height: 26px; min-height: 26px; padding: 0; margin: 0 0 6px 0; border: 0; border-radius: 7px; background: var(--accent); color: #04202c; font-size: 19px; font-weight: 700; line-height: 1; }
 button.plus-point:active { filter: brightness(.9); }
+
+/* Mesure calculée par l'application (saisie « ? ») : en italique, pour ne pas la confondre avec une mesure */
+input.calcule { font-style: italic; border-color: #d6aa5a; color: #f0c674; }
+.note-calc { margin: 6px 0 0; }

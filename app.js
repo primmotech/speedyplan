@@ -1,12 +1,12 @@
 import {
-  analyser, fermetureAuto, fermetureUnMur, repartir, ajuster, orientationFacade, nomCardinal, capDepuisOrientation, norm360,
+  analyser, fermetureAuto, fermetureUnMur, repartir, ajuster, orientationFacade, nomCardinal, capDepuisOrientation, norm360, longueurPourFermeture,
 } from './geometry.js';
 import { planSVG, seuilSVG, legende, fmt, marchesSVG } from './plan.js';
 import { construireTout, dessiner } from './vue3d.js';
 import { nouvelleTremie, origineTremie, refTremie, estRefTremie, indexTremie, polygoneTremieEtage } from './tremie.js';
 import { nouvelEscalier, ajusterJonctions, texteEscalier, emprise, GIRON_DEFAUT, geometrieSeule, ajusterALaTremie, voleesLibres, valeursEscalier, geometrieEscalier, hauteurAFranchir } from './escalier.js';
 import { planTremieSVG, planDepartSVG, planEscalierSeulSVG } from './plantremie.js';
-import { salles, poses, etagesSalles, ecartCommune, ouverturesVoisines, miroirOuverture, niveauSol, corrigerAlerte, effetCorrection, decalerPourCommune, toutesAlertes, mitoyens, problemesCommunes, planGlobal, communesProbables, reajusterEtage, alignerSurDessous, raccorderHauteurs, TOLERANCE_REALIGNEMENT, nomSalle, ouvertureDe, rotationDeg, aligner, chevauchements, corriger, ouvertureLibres, entreeDepuis, texteDecalage, planEnsembleSVG } from './assemblage.js';
+import { epaisseurPourAplomb, salles, poses, etagesSalles, ecartCommune, ouverturesVoisines, miroirOuverture, niveauSol, corrigerAlerte, effetCorrection, decalerPourCommune, toutesAlertes, mitoyens, problemesCommunes, planGlobal, communesProbables, reajusterEtage, alignerSurDessous, raccorderHauteurs, TOLERANCE_REALIGNEMENT, nomSalle, ouvertureDe, rotationDeg, aligner, chevauchements, corriger, ouvertureLibres, entreeDepuis, texteDecalage, planEnsembleSVG } from './assemblage.js';
 import { porteFace, murEpaisseur, porteOuverture, boussole, ouvFace, seuilPassage, murFace, ouvertureHaut, murVide, murOuvertures, pictogramme } from './dessins.js';
 
 const CLE = 'speedyplan.v2';
@@ -31,15 +31,16 @@ const neuf = () => ({
   pieces: [], // pièces déjà mesurées (même contenu que la pièce en cours) ; la pièce en cours est toujours la dernière
   communes: [], // ouvertures communes à deux pièces, en plus du lien de mesure : [{a:{salle,ref}, b:{salle,ref}}]
   tremies: [], // trémies de la pièce en cours (plafond → étage, sol → cave)
+  calcules: [], // mesures calculées par l'application (saisie « ? ») : chemins de champs
   marches: [], // marches extérieures (pas des escaliers) : [{mur, nombre, distanceCoinGauche, longueur, profondeur}]
   nom: '', // nom de la pièce en cours (vide : « Pièce n »)
   lien: null, // pièce en cours : { de: pièce d'origine, ouv: indice de l'ouverture partagée, decalage:{along,normal} } ; null pour la première
 });
 
 /** Fiche valide à partir de données lues (stockage ou fichier) ; null si elles n'y ressemblent pas. */
-const CHAMPS_PIECE = ['piece', 'entree', 'ouvertures', 'nbOuv', 'epaisseurs', 'hauteurs', 'lien', 'nom', 'tremies', 'marches'];
+const CHAMPS_PIECE = ['piece', 'entree', 'ouvertures', 'nbOuv', 'epaisseurs', 'hauteurs', 'lien', 'nom', 'tremies', 'marches', 'calcules'];
 const extraire = (src) => Object.fromEntries(CHAMPS_PIECE.map((k) => [k, src[k]]));
-const remplir = (cible, src) => Object.assign(cible, extraire(src), { lien: src.lien || null, nom: src.nom || '', tremies: src.tremies || [], marches: src.marches || [] });
+const remplir = (cible, src) => Object.assign(cible, extraire(src), { lien: src.lien || null, nom: src.nom || '', tremies: src.tremies || [], marches: src.marches || [], calcules: src.calcules || [] });
 
 function depuis(s) {
   try {
@@ -56,6 +57,8 @@ function depuis(s) {
       for (const p of e.pieces) if (p && !Array.isArray(p.tremies)) p.tremies = [];
       for (const p of e.pieces) if (p && !Array.isArray(p.marches)) p.marches = [];
       if (!Array.isArray(e.marches)) e.marches = [];
+      if (!Array.isArray(e.calcules)) e.calcules = [];
+      for (const p of e.pieces) if (p && !Array.isArray(p.calcules)) p.calcules = [];
       e.lien = s.lien && typeof s.lien === 'object' ? s.lien : null;
       if (e.pieces.some((p) => !p || !p.piece || !Array.isArray(p.piece.murs) || !p.entree)) return null;
       // Anciennes fiches : l'ouverture partagée d'une pièce liée n'avait pas gardé son type (une « ouverture libre » était dessinée en porte).
@@ -100,6 +103,57 @@ function ecrire(chemin, v) {
   const dernier = ks.pop();
   ks.reduce((o, k) => o[k], etat)[dernier] = v;
 }
+// ---------- Saisie « ? » : l'application calcule la mesure ----------
+const estCalcule = (k) => (etat.calcules || []).includes(k);
+function marquerCalcule(k, oui) {
+  if (!Array.isArray(etat.calcules)) etat.calcules = [];
+  const i = etat.calcules.indexOf(k);
+  if (oui && i < 0) etat.calcules.push(k);
+  if (!oui && i >= 0) etat.calcules.splice(i, 1);
+}
+/** Note sous un champ : « calculé » ou la raison pour laquelle le calcul est impossible. */
+function noteChamp(el, texte, erreur = false) {
+  const hote = el.parentElement;
+  if (!hote) return;
+  let p = hote.querySelector(':scope > .note-calc');
+  if (!texte) { if (p) p.remove(); return; }
+  if (!p) { p = document.createElement('p'); p.className = 'aide note-calc'; hote.appendChild(p); }
+  p.style.color = erreur ? '#ff6b6b' : '';
+  p.textContent = texte;
+}
+/** Valeur d'un champ numérique de la pièce en cours, déduite des autres mesures : { valeur, ... } ou { erreur }. */
+function resoudre(k) {
+  const sl = salles(etat), cur = sl.length - 1;
+  let m;
+  if ((m = /^epaisseurs\.(\d+)$/.exec(k))) {
+    const r = epaisseurPourAplomb(sl, cur, +m[1]);
+    return r.erreur ? r : { ...r, note: 'Calculée pour que la face extérieure soit à l\'aplomb du mur du dessous.' };
+  }
+  if ((m = /^ouvertures\.(\d+)\.distanceCoinGauche$/.exec(k))) {
+    const o = etat.ouvertures[+m[1]];
+    if (!o) return { erreur: 'Ouverture inconnue.' };
+    if (!etat.piece.ferme) return { erreur: 'La pièce doit être fermée pour calculer la position d\'une ouverture.' };
+    const v = ouverturesVoisines(sl, cur, o.mur, etat.communes);
+    if (!v.length) return { erreur: 'Aucune ouverture déjà mesurée dans une autre pièce ne tombe sur ce mur.' };
+    const cand = o.largeur > 0 ? v.filter((c) => !(c.o.largeur > 0) || Math.abs(c.o.largeur - o.largeur) <= 15) : v;
+    if (cand.length !== 1) return { erreur: cand.length ? 'Plusieurs ouvertures de l\'autre côté pourraient convenir : saisissez la mesure.' : 'L\'ouverture de l\'autre pièce n\'a pas la même largeur : vérifiez-les.' };
+    const c = cand[0], dec = o.largeur > 0 && c.o.largeur > 0 ? (c.o.largeur - o.largeur) / 2 : 0; // même axe central des deux côtés
+    return { valeur: Math.max(0, Math.round((c.distanceCoinGauche + dec) * 100) / 100), note: 'Calculée à partir de l\'ouverture mesurée de l\'autre pièce (même axe).' };
+  }
+  return { erreur: 'Le « ? » n\'est pas disponible pour cette mesure.' };
+}
+/** Le texte d'un champ est « ? » : on calcule, on écrit, on marque la valeur « calculée ». */
+function saisieInconnue(el, chemin, ecrireValeur, apresCalcul) {
+  const r = chemin.startsWith('@') ? null : resoudre(chemin);
+  if (!r || r.erreur) { el.classList.remove('calcule'); noteChamp(el, (r && r.erreur) || 'Calcul impossible.', true); return; }
+  ecrireValeur(r.valeur);
+  marquerCalcule(chemin, true);
+  el.value = String(r.valeur);
+  el.classList.add('calcule');
+  noteChamp(el, `Calculé : ${fmt(r.valeur)} cm. ${r.note || ''} Tapez une mesure pour la remplacer.`);
+  sauver();
+  apresCalcul && apresCalcul();
+}
 const nombre = (txt) => {
   const t = String(txt).replace(',', '.').replace(/[−–—]/g, '-').trim();
   if (t === '') return null;
@@ -114,6 +168,7 @@ function lier(racine, apres) {
     if (el.type === 'checkbox') el.checked = !!v;
     else if (el.tagName === 'BUTTON') el.classList.toggle('on', v === (el.dataset.v === 'true' ? true : el.dataset.v === 'false' ? false : el.dataset.v));
     else el.value = v ?? '';
+    if (el.dataset.num !== undefined && estCalcule(el.dataset.k) && v != null) { el.classList.add('calcule'); noteChamp(el, 'Valeur calculée par l\'application, pas mesurée. Tapez une mesure pour la remplacer, ou « ? » pour la recalculer.'); }
     const evt = el.tagName === 'BUTTON' ? 'click' : 'input';
     el.addEventListener(evt, () => {
       if (el.type === 'checkbox') ecrire(el.dataset.k, el.checked);
@@ -121,7 +176,10 @@ function lier(racine, apres) {
         const d = el.dataset.v;
         ecrire(el.dataset.k, d === 'true' ? true : d === 'false' ? false : d);
         racine.querySelectorAll(`button[data-k="${el.dataset.k}"]`).forEach((b) => b.classList.toggle('on', b === el));
-      } else if (el.dataset.num !== undefined) ecrire(el.dataset.k, nombre(el.value));
+      } else if (el.dataset.num !== undefined && el.value.trim() === '?') {
+        saisieInconnue(el, el.dataset.k, (v) => ecrire(el.dataset.k, v), () => apres && apres(el));
+        return;
+      } else if (el.dataset.num !== undefined) { ecrire(el.dataset.k, nombre(el.value)); marquerCalcule(el.dataset.k, false); el.classList.remove('calcule'); noteChamp(el, ''); }
       else ecrire(el.dataset.k, el.value);
       sauver();
       apres && apres(el);
@@ -752,6 +810,7 @@ function etapeMurs() {
       <p class="aide">Face au mur d'entrée, partez du coin gauche et mesurez le mur d'entrée, puis tournez dans le sens des aiguilles d'une montre. Le dernier mur revient au coin gauche. La valeur à saisir est en rouge sur le dessin.</p>
       <div class="entete-mur"><span></span><span>Longueur (cm)</span><span>Angle avec le suivant (°)</span><span></span></div>
       <div id="lignes"></div>
+      <p id="noteMur" class="aide" hidden></p>
       <div id="ajout">
         <h2 id="titreAjout" style="margin-top:10px"></h2>
         <div class="grille">
@@ -855,9 +914,23 @@ function rendreLignes() {
     </div>`).join('');
   $('#lignes').querySelectorAll('.mur').forEach((ligne) => {
     const i = +ligne.dataset.i;
+    const cle = `piece.murs.${i}.longueur`;
+    if (estCalcule(cle)) ligne.querySelector('[data-champ="longueur"]').classList.add('calcule');
     ligne.querySelectorAll('input').forEach((inp) => inp.addEventListener('input', () => {
+      if (inp.dataset.champ === 'longueur' && inp.value.trim() === '?') {
+        const r = etat.piece.ferme ? longueurPourFermeture(etat.piece.murs, i) : { erreur: 'Fermez d\'abord la pièce : le « ? » se calcule à partir de la fermeture du contour.' };
+        if (r.erreur) { inp.classList.remove('calcule'); $('#noteMur').textContent = `Mur ${i + 1} : ${r.erreur}`; $('#noteMur').hidden = false; return; }
+        etat.piece.murs[i].longueur = r.valeur;
+        marquerCalcule(cle, true);
+        sauver(); rendreLignes(); majMurs();
+        $('#noteMur').textContent = `Mur ${i + 1} : ${fmt(r.valeur)} cm, calculé pour refermer le contour (en italique). Tapez une mesure pour la remplacer.`;
+        $('#noteMur').hidden = false;
+        return;
+      }
       const v = nombre(inp.value);
       etat.piece.murs[i][inp.dataset.champ] = v ?? 0;
+      if (inp.dataset.champ === 'longueur') { marquerCalcule(cle, false); inp.classList.remove('calcule'); }
+      $('#noteMur').hidden = true;
       sauver(); majMurs();
     }));
     const sup = ligne.querySelector('[data-sup]');
@@ -2136,7 +2209,7 @@ function demarrerPiece(salle, ref) {
   etat.entree = parTremie
     ? { epaisseurMur: null, porte: { largeur: null, hauteur: null, vitreHaut: false, vitreBas: false, ouverture: 'interieur', charniere: 'gauche', distanceCoinGauche: null } }
     : entreeDepuis(o, e);
-  etat.ouvertures = []; etat.nbOuv = {}; etat.epaisseurs = {}; etat.hauteurs = {}; etat.nom = ''; etat.tremies = []; etat.marches = [];
+  etat.ouvertures = []; etat.nbOuv = {}; etat.epaisseurs = {}; etat.hauteurs = {}; etat.nom = ''; etat.tremies = []; etat.marches = []; etat.calcules = [];
   { const tr = parTremie ? X.tremies[indexTremie(ref)] : null;
     etat.lien = { de: salle, ouv: ref, decalage: { along: 0, normal: 0 }, ...(tr ? { d1: tr.d1, d2: tr.d2, angle: 0 } : {}) }; }
   ajoutPiece = false; ouvChoisie = null;

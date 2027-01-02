@@ -183,3 +183,24 @@ export function ajuster(murs, tol = 5) {
   if (res.some((m) => !(m.longueur > 0))) return null;
   return res.map((m) => ({ longueur: arrondi(m.longueur), angle: arrondi(m.angle) }));
 }
+
+/**
+ * Longueur du mur i qui referme le contour, les autres murs et tous les angles étant connus (saisie « ? »).
+ * Renvoie { valeur, reste } ou { erreur }. reste = écart qui subsiste dans l'autre direction (les autres murs ne se referment pas).
+ */
+export function longueurPourFermeture(murs, i, tol = 6) {
+  const n = murs.length;
+  if (n < 3) return { erreur: 'Il faut au moins trois murs.' };
+  if (!(i >= 0 && i < n)) return { erreur: 'Mur inconnu.' };
+  const a = murs.map((m) => ({ ...m, longueur: m.longueur || 0 }));
+  a[i].longueur = 1;
+  const p1 = sommets(a).pts;
+  const dx = p1[i + 1].x - p1[i].x, dy = p1[i + 1].y - p1[i].y, d = Math.hypot(dx, dy) || 1;
+  const u = { x: dx / d, y: dy / d };
+  a[i].longueur = 0;
+  const D = sommets(a).pts[n];
+  const L = -(D.x * u.x + D.y * u.y), reste = Math.abs(-D.x * u.y + D.y * u.x);
+  if (reste > tol) return { erreur: `Les autres murs ne se referment pas dans l'autre direction (écart de ${Math.round(reste * 10) / 10} cm) : corrigez d'abord une autre mesure.` };
+  if (!(L >= 1)) return { erreur: 'Le calcul donne une longueur nulle ou négative : vérifiez les autres murs et les angles.' };
+  return { valeur: arrondi(L), reste: Math.round(reste * 10) / 10 };
+}

@@ -227,6 +227,39 @@ function murGlobal(s, pose, i, face) {
   return { p, q, u, len, n: { x: u.y, y: -u.x } };
 }
 
+/**
+ * Épaisseur du mur w de la pièce j pour que sa face extérieure soit à l'aplomb du mur du niveau du dessous qui le porte
+ * (face extérieure d'un mur de même sens, ou face intérieure d'un mur qui lui tourne le dos). Saisie « ? ».
+ * Renvoie { valeur, avec: [...] } ou { erreur }.
+ */
+export function epaisseurPourAplomb(sl, j, w) {
+  const S = sl[j], ps = poses(sl), et = etagesSalles(sl);
+  if (!S || !ps[j] || !S.piece.ferme) return { erreur: 'La pièce doit être fermée pour calculer une épaisseur.' };
+  const bas = sl.map((_, k) => k).filter((k) => et[k] === et[j] - 1 && ps[k] && sl[k].piece.ferme);
+  if (!bas.length) return { erreur: 'Aucune pièce en dessous : rien sur quoi caler ce mur.' };
+  const BI = murGlobal(S, ps[j], w, 'int');
+  const mid = { x: (BI.p.x + BI.q.x) / 2, y: (BI.p.y + BI.q.y) / 2 };
+  const trouves = [];
+  for (const i of bas) {
+    for (let wi = 0; wi < sl[i].piece.murs.length; wi++) {
+      const AE = murGlobal(sl[i], ps[i], wi, 'ext'), AI = murGlobal(sl[i], ps[i], wi, 'int');
+      const dot = AE.u.x * BI.u.x + AE.u.y * BI.u.y;
+      if (Math.abs(dot) < 0.999) continue;
+      const P = dot > 0 ? AE.p : AI.p; // plan visé : la face extérieure du mur du dessous, ou sa face intérieure s'il tourne le dos
+      const e = (P.x - mid.x) * BI.n.x + (P.y - mid.y) * BI.n.y;
+      if (!(e >= 5 && e <= 60)) continue;
+      const pb = [BI.p, BI.q].map((t) => (t.x - AE.p.x) * AE.u.x + (t.y - AE.p.y) * AE.u.y).sort((x, y) => x - y);
+      if (Math.min(AE.len, pb[1]) - Math.max(0, pb[0]) < 10) continue; // ils doivent se recouvrir
+      trouves.push({ e, salle: i, mur: wi });
+    }
+  }
+  if (!trouves.length) return { erreur: 'Aucun mur du dessous ne porte celui-ci (à moins de 60 cm).' };
+  const vals = trouves.map((t) => t.e).sort((x, y) => x - y);
+  if (vals[vals.length - 1] - vals[0] > 3) return { erreur: `Les murs du dessous ne sont pas alignés entre eux (de ${r2(vals[0])} à ${r2(vals[vals.length - 1])} cm) : impossible de trancher.` };
+  const m = vals.reduce((x, y) => x + y, 0) / vals.length;
+  return { valeur: r2(m), avec: trouves.map((t) => ({ salle: t.salle, mur: t.mur })) };
+}
+
 /** Murs de la pièce j alignés (à peu près) avec ceux des pièces précédentes : { auto, alertes }. */
 export function alignements(sl, ps, j, opt = {}) {
   const faces = opt.faces || ['int', 'ext'], tol = opt.tol ?? TOLERANCE_ALIGNEMENT;
