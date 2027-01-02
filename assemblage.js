@@ -576,7 +576,7 @@ export function reajusterEtage(sl, niveau, tol = TOLERANCE_REALIGNEMENT) {
  * Écarts de moins de tol cm. Modifie sl. Renvoie un rapport.
  */
 export function alignerSurDessous(sl, niveau, tol = TOLERANCE_REALIGNEMENT, opt = {}) {
-  const rap = { cave: niveau < 0, questions: [], gardes: [], deplacees: [], murs: [], hauteurs: [], impossibles: [], proches: [], conflits: 0 };
+  const rap = { cave: niveau < 0, debords: [], questions: [], gardes: [], deplacees: [], murs: [], hauteurs: [], impossibles: [], proches: [], conflits: 0 };
   const et = etagesSalles(sl);
   const ref = niveau > 0 ? niveau - 1 : niveau + 1;
   const hauts = sl.map((_, j) => j).filter((j) => et[j] === niveau);
@@ -674,7 +674,7 @@ export function alignerSurDessous(sl, niveau, tol = TOLERANCE_REALIGNEMENT, opt 
   const vus = new Set();
   for (let tour = 0; tour < 20; tour++) {
     const { paires: Q } = paires();
-    const m = Q.find((p) => Math.abs(p.d) > 0.05 && Math.abs(p.d) <= (p.large ? Math.max(tol, 10) : tol) && !vus.has(`${p.j}:${p.wj}`));
+    const m = Q.find((p) => Math.abs(p.d) > 0.05 && Math.abs(p.d) <= tol && !p.large && !vus.has(`${p.j}:${p.wj}`));
     if (!m) break;
     vus.add(`${m.j}:${m.wj}`);
     if (deplacerMur(sl[m.j], m.wj, -m.d * (m.sens || 1))) rap.murs.push({ piece: m.j, mur: m.wj, delta: r2(-m.d * (m.sens || 1)) });
@@ -691,6 +691,7 @@ export function alignerSurDessous(sl, niveau, tol = TOLERANCE_REALIGNEMENT, opt 
   };
   for (const p of Q2) cibleDe(racine(p.j));
   for (const p of Q2) {
+    if (p.large) { if (Math.abs(p.d) > 0.5 && Math.abs(p.d) <= 15) { const k = rap.debords.findIndex((x) => x.pieceB === p.j && x.murB === p.wj), nv = { pieceA: p.i, murA: p.wi, pieceB: p.j, murB: p.wj, d: r2(p.d) }; if (k < 0) rap.debords.push(nv); else if (Math.abs(nv.d) < Math.abs(rap.debords[k].d)) rap.debords[k] = nv; } else if (p.recouvre >= 10) { /* même plan : on peut relever le mur du dessous comme les autres */ } else continue; if (Math.abs(p.d) > 0.5) continue; }
     if (Math.abs(p.d) > 0.5) { if (Math.abs(p.d) > tol) rap.proches.push({ pieceA: p.i, murA: p.wi, pieceB: p.j, murB: p.wj, d: r2(p.d) }); continue; }
     if (p.recouvre < 10) continue; // seulement les murs qui se superposent
     const pi = cave ? p.j : p.i, pw = cave ? p.wj : p.wi;

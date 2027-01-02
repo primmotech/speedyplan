@@ -2297,6 +2297,7 @@ function realignerDessous(niveau, maj, tol = TOLERANCE_REALIGNEMENT, reprise = f
   for (const g of rap.gardes) L.push(`Mur ${g.mur + 1} de « ${esc(nomP(g.piece))} » (${rap.cave ? 'cave' : 'dessous'}) : sa hauteur prolonge une pente voisine, on la garde.`);
   for (const i of rap.impossibles) L.push(`Non réglé : mur ${i.murB + 1} de « ${esc(nomP(i.pieceB))} » (${fmt(Math.abs(i.d))} cm) : c'est le mur de départ, qu'on ne touche pas.`);
   for (const p of rap.proches) L.push(`Presque aligné, mais écarté de ${fmt(Math.abs(p.d))} cm (plus que ${fmt(tol)} cm) : mur ${p.murA + 1} de « ${esc(nomP(p.pieceA))} » et mur ${p.murB + 1} de « ${esc(nomP(p.pieceB))} ».`);
+  for (const p of rap.debords) L.push(`Mur ${p.murB + 1} de « ${esc(nomP(p.pieceB))} » : sa face extérieure ${p.d > 0 ? 'dépasse' : 'est en retrait'} de ${fmt(Math.abs(p.d))} cm par rapport au mur ${p.murA + 1} de « ${esc(nomP(p.pieceA))} » en dessous (murs d'épaisseurs différentes). Vos mesures sont gardées : rien n'a été déplacé.`);
   if (rap.conflits) L.push('Certaines façades demandent des déplacements contraires : vérifiez vos mesures.');
   const plusLarge = rap.proches.some((p) => Math.abs(p.d) <= 10) && tol < 10;
   const rien = !rap.deplacees.length && !rap.murs.length && !rap.hauteurs.length && !rap.questions.length;
