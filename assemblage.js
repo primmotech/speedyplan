@@ -596,10 +596,12 @@ export function alignerSurDessous(sl, niveau, tol = TOLERANCE_REALIGNEMENT, opt 
         for (const i of bas) {
           if (!ps[i] || !sl[i].piece.ferme) continue;
           for (let wi = 0; wi < sl[i].piece.murs.length; wi++) {
-            if (!interieurs && !estFacade(sl, ps, polys, et, i, wi)) continue;
+            // façade de l'étage posée sur un mur intérieur du dessous (ex. 32 cm sur 25 cm) : on cale la face extérieure sur la face du mur du dessous
+            const basInt = !interieurs && !estFacade(sl, ps, polys, et, i, wi);
             const AE = murGlobal(sl[i], ps[i], wi, 'ext'), AI = murGlobal(sl[i], ps[i], wi, 'int');
             const dot = AE.u.x * BE.u.x + AE.u.y * BE.u.y;
             if (Math.abs(dot) < 0.999) continue;
+            if (basInt && dot < 0) continue;
             const anti = dot < 0; // murs qui se tournent le dos : seules les faces intérieures peuvent se prolonger
             const dist = (A, B) => ((B.p.x + B.q.x) / 2 - A.p.x) * A.n.x + ((B.p.y + B.q.y) / 2 - A.p.y) * A.n.y;
             const dE = dist(AE, BE), dI = dist(AI, BI);
@@ -611,6 +613,7 @@ export function alignerSurDessous(sl, niveau, tol = TOLERANCE_REALIGNEMENT, opt 
             let d = dE, face = 'ext';
             const choix = opt.choix && opt.choix[cle];
             if (choix === 'non') continue;
+            if (basInt) { if (Math.abs(dE) <= 20 && recouvre >= 10) res.push({ j, wj, i, wi, d: dE, face: 'ext', recouvre, sens: 1, n: AE.n, nB: BE.n, large: true }); continue; }
             if (interieurs && !anti) { res.push({ j, wj, i, wi, d: dI, face: 'int', recouvre, sens: 1, n: AI.n, nB: BI.n }); continue; }
             if (anti) {
               if (Math.abs(dI) > tol) { res.push({ j, wj, i, wi, d: dI, face: 'int', recouvre: -1, sens: -1, n: AI.n, nB: BI.n }); continue; }
@@ -671,7 +674,7 @@ export function alignerSurDessous(sl, niveau, tol = TOLERANCE_REALIGNEMENT, opt 
   const vus = new Set();
   for (let tour = 0; tour < 20; tour++) {
     const { paires: Q } = paires();
-    const m = Q.find((p) => Math.abs(p.d) > 0.05 && Math.abs(p.d) <= tol && !vus.has(`${p.j}:${p.wj}`));
+    const m = Q.find((p) => Math.abs(p.d) > 0.05 && Math.abs(p.d) <= (p.large ? Math.max(tol, 10) : tol) && !vus.has(`${p.j}:${p.wj}`));
     if (!m) break;
     vus.add(`${m.j}:${m.wj}`);
     if (deplacerMur(sl[m.j], m.wj, -m.d * (m.sens || 1))) rap.murs.push({ piece: m.j, mur: m.wj, delta: r2(-m.d * (m.sens || 1)) });
